@@ -34,6 +34,29 @@ function citedPages(answer: string, allowed: number[]): number[] {
   return found;
 }
 
+type Msg = { role: string; content: string };
+
+/**
+ * 이전 대화를 (질문 → 답변) 쌍으로 정리한다.
+ * 예전 기록은 질문·답변이 같은 created_at으로 저장돼 순서가 뒤섞일 수 있고, 그러면 마지막에
+ * 이전 질문이 남아 모델이 "이전 질문 + 지금 질문"에 같이 답한다. 짝이 맞는 쌍만 남긴다.
+ * 이전 답변은 길이를 줄여 넣는다 (맥락 참고용, 토큰·지연 절약).
+ */
+function pairTurns(rows: Msg[], maxPairs = 3, answerCap = 800): Msg[] {
+  const pairs: Msg[][] = [];
+  for (let i = 0; i < rows.length - 1; i++) {
+    if (rows[i].role === "user" && rows[i + 1].role === "assistant") {
+      const a = rows[i + 1].content;
+      pairs.push([
+        { role: "user", content: rows[i].content },
+        { role: "assistant", content: a.length > answerCap ? `${a.slice(0, answerCap)}…(이하 생략)` : a },
+      ]);
+      i++;
+    }
+  }
+  return pairs.slice(-maxPairs).flat();
+}
+
 /** "그거 더 자세히" 같은 짧은 후속 질문은 그 자체로는 검색이 안 되므로 직전 질문을 붙여 찾는다 */
 function retrievalQuery(question: string, history: { role: string; content: string }[]): string {
   if (question.length >= 30) return question;
@@ -59,14 +82,15 @@ export async function POST(req: Request, { params }: Params) {
 
   const ai = createAiClient(apiKey);
 
-  // 최근 대화 기록 (최대 8개)
+  // 최근 대화 기록 — 같은 시각이면 질문이 답변보다 앞에 오도록 role로 2차 정렬
   const { data: history } = await supabase
     .from("chat_messages")
     .select("role, content")
     .eq("document_id", documentId)
     .order("created_at", { ascending: false })
-    .limit(8);
-  const recentHistory = (history ?? []).reverse() as { role: string; content: string }[];
+    .order("role", { ascending: true })
+    .limit(12);
+  const recentHistory = pairTurns(((history ?? []) as Msg[]).reverse());
 
   const t0 = Date.now();
   const ctx = await buildTutorContext(ai, documentId, retrievalQuery(question, recentHistory));
@@ -92,8 +116,9 @@ ${NO_LATEX_RULE}
 2. 근거로 쓴 문장 뒤에 (p.12) 처럼 페이지를 표시하세요. 여러 페이지면 (p.3, p.7).
 3. 강의자료에 없는 내용은 "강의자료에서는 확인되지 않습니다"라고 밝힌 뒤, 필요하면 일반 지식으로 보충하세요.
 4. 핵심부터 간결하게 답하세요. 학생이 더 물어보면 그때 자세히 설명합니다.
-5. 강의자료의 영어 용어는 그대로 함께 써 주세요.${
-            ctx.mode === "full" ? "" : "\n6. 아래는 질문과 관련된 페이지만 골라 넣은 것입니다. 다른 페이지 내용은 단정하지 마세요."
+5. 강의자료의 영어 용어는 그대로 함께 써 주세요.
+6. 이전 대화는 맥락 참고용입니다. **마지막 질문 하나에만** 답하고, 이전 질문에 다시 답하거나 이전 답변을 정정·요약하지 마세요.${
+            ctx.mode === "full" ? "" : "\n7. 아래는 질문과 관련된 페이지만 골라 넣은 것입니다. 다른 페이지 내용은 단정하지 마세요."
           }${ctx.usedSummary ? "\n(이 문서는 스캔본이라 원문 대신 페이지별 요약을 제공합니다.)" : ""}
 
 [강의자료]
@@ -105,7 +130,9 @@ ${ctx.contextText}`,
         })),
         { role: "user", content: question },
       ],
-      max_tokens: 1500,
+      // sonnet-5-5는 답을 쓰기 전 보이지 않는 추론에 토큰을 쓴다(실측: 600자 답변에 출력 토큰 1,367개).
+      // 1,500이면 긴 답이 잘리거나 비어서 나온다.
+      max_tokens: 4000,
       temperature: 0.3,
     });
   } catch (e) {
@@ -117,8 +144,10 @@ ${ctx.contextText}`,
     async start(controller) {
       const send = (obj: unknown) => controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
       let answer = "";
+      let finishReason: string | null | undefined;
       try {
         for await (const chunk of stream) {
+          finishReason = chunk.choices?.[0]?.finish_reason ?? finishReason;
           const delta = chunk.choices?.[0]?.delta?.content;
           if (delta) {
             answer += delta;
@@ -133,9 +162,16 @@ ${ctx.contextText}`,
       }
 
       if (!answer.trim()) {
-        send({ t: "error", v: "답변을 생성하지 못했습니다. 다시 시도해주세요." });
+        console.error(`[chat] empty answer, finish_reason=${finishReason}`);
+        send({ t: "error", v: "답변을 생성하지 못했습니다. 질문을 조금 좁혀서 다시 시도해주세요." });
         controller.close();
         return;
+      }
+
+      if (finishReason === "length") {
+        const note = "\n\n_(답변이 길어 여기서 끊겼습니다. \"이어서\"라고 물어보면 계속 설명해요.)_";
+        answer += note;
+        send({ t: "delta", v: note });
       }
 
       // 인용된 페이지 우선, 없으면 검색 상위 페이지(전체 모드에선 표시하지 않음)
@@ -143,9 +179,17 @@ ${ctx.contextText}`,
       const pages = cited.length > 0 ? cited : ctx.mode === "full" ? [] : ctx.pages.slice(0, 3);
       const sources = pages.map((page) => ({ page, sectionTitle: null, excerpt: "" }));
 
+      // 질문·답변이 같은 시각으로 저장되면 순서가 뒤섞이므로 답변을 1ms 뒤로 명시한다
+      const askedAt = new Date();
       const { error: saveError } = await supabase.from("chat_messages").insert([
-        { document_id: documentId, role: "user", content: question },
-        { document_id: documentId, role: "assistant", content: answer, sources: sources.length > 0 ? sources : null },
+        { document_id: documentId, role: "user", content: question, created_at: askedAt.toISOString() },
+        {
+          document_id: documentId,
+          role: "assistant",
+          content: answer,
+          sources: sources.length > 0 ? sources : null,
+          created_at: new Date(askedAt.getTime() + 1).toISOString(),
+        },
       ]);
       if (saveError) console.error("[chat] history save failed:", saveError.message);
       console.log(`[chat] done total=${Date.now() - t0}ms chars=${answer.length}`);
@@ -172,7 +216,8 @@ export async function GET(_req: Request, { params }: Params) {
     .from("chat_messages")
     .select("id, role, content, sources, created_at")
     .eq("document_id", documentId)
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: true })
+    .order("role", { ascending: false });
 
   return Response.json(data ?? []);
 }
