@@ -12,7 +12,7 @@
  *   - Otherwise → resolveUser() handles it (may find via legacy fallback)
  */
 import { createServiceClient } from "@/lib/supabase/service";
-import { resolveUser, hashApiKey } from "@/lib/resolveUser";
+import { resolveUser, hashApiKey, readDeviceId } from "@/lib/resolveUser";
 
 export async function POST(req: Request) {
   const apiKey = req.headers.get("x-ai-api-key");
@@ -45,9 +45,17 @@ export async function POST(req: Request) {
         await supabase
           .from("user_api_keys")
           .insert({ key_hash: keyHash, user_id: session.user_id })
-          .then(({ error }) => {
+          .then(({ error }: { error: { message: string } | null }) => {
             if (error) console.error("[identify] merge insert error:", error.message);
           });
+      }
+
+      // Anchor this device to the session's user so future key changes persist data
+      const deviceId = readDeviceId(req);
+      if (deviceId) {
+        await supabase
+          .from("user_devices")
+          .upsert({ device_id: deviceId, user_id: session.user_id }, { onConflict: "device_id", ignoreDuplicates: true });
       }
 
       await supabase

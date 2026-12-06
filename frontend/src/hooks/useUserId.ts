@@ -10,6 +10,8 @@
  * same user_id instead of creating a new one.
  */
 
+import { getDeviceId } from "@/hooks/useDeviceId";
+
 const SESSION_TOKEN_KEY = "chachastudy_session_token";
 
 let _memToken: string | null = null;
@@ -51,6 +53,7 @@ export async function identifyUser(apiKey: string): Promise<void> {
       headers: {
         "content-type": "application/json",
         "x-ai-api-key": apiKey,
+        "x-device-id": getDeviceId(),
       },
       body: JSON.stringify({ sessionToken }),
     });
