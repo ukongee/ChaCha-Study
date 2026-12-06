@@ -12,6 +12,7 @@ import { SMART_MODEL } from "@/lib/ai/models";
 import { getSummaryContext, NO_LATEX_RULE } from "@/lib/ai/context";
 
 const MODEL = SMART_MODEL;
+export const maxDuration = 300;
 
 export interface WikiSection {
   title: string;
@@ -154,7 +155,7 @@ export async function POST(req: Request, { params }: Params) {
 ${contextText}`,
         },
       ],
-      max_tokens: 8000,
+      max_tokens: 6000,
       temperature: 0.3,
     });
   } catch (e) {

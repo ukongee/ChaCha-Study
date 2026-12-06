@@ -8,6 +8,7 @@ import { createAiClient, createCompletion, getApiKey, ApiKeyMissingError, handle
 import { SMART_MODEL } from "@/lib/ai/models";
 
 const MODEL = SMART_MODEL;
+export const maxDuration = 300;
 
 interface Params {
   params: Promise<{ documentId: string }>;
@@ -149,18 +150,37 @@ ${(doc.extracted_text ?? "").slice(0, 10000)}`,
       ],
       tools: [mindmapTool],
       tool_choice: { type: "function", function: { name: "generate_mindmap" } },
-      max_tokens: 4500,
+      max_tokens: 6000,
       temperature: 0.3,
     });
   } catch (e) {
     return handleAiError(e);
   }
 
-  const toolCall = completion.choices[0].message.tool_calls?.[0];
-  if (!toolCall) return new Response("Function call failed", { status: 500 });
+  const choice = completion.choices?.[0];
+  const toolCall = choice?.message?.tool_calls?.[0];
+  if (!toolCall) {
+    console.error("[mindmap] no tool call. finish_reason:", choice?.finish_reason);
+    return new Response("마인드맵 생성에 실패했습니다. 다시 시도해주세요.", { status: 502 });
+  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const result = JSON.parse((toolCall as any).function.arguments);
+  let result: any;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    result = JSON.parse((toolCall as any).function.arguments);
+  } catch {
+    console.error("[mindmap] JSON parse failed. finish_reason:", choice?.finish_reason);
+    return new Response(
+      choice?.finish_reason === "length"
+        ? "강의자료가 많아 마인드맵이 너무 길어졌습니다. 다시 생성해주세요."
+        : "마인드맵 응답을 해석하지 못했습니다. 다시 시도해주세요.",
+      { status: 502 }
+    );
+  }
+  if (!result?.title || !Array.isArray(result.children) || result.children.length === 0) {
+    return new Response("마인드맵 구조가 비어 있습니다. 다시 시도해주세요.", { status: 502 });
+  }
 
   // DB 저장 실패해도 AI 결과는 반드시 반환
   try {

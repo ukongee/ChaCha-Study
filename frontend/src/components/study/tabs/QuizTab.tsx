@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback } from "react";
 import apiClient from "@/lib/api/client";
+import { toast } from "sonner";
+import { errorMessage, AI_TIMEOUT } from "@/lib/errorMessage";
 import type { QuizItem, Difficulty } from "@/types/study.types";
 import { ChevronLeft, ChevronRight, CheckCircle, XCircle, Lightbulb, RotateCcw, Plus, Loader2 } from "lucide-react";
 
@@ -188,12 +190,17 @@ export default function QuizTab({ documentId }: { documentId: string }) {
   async function createSet() {
     setCreating(true);
     try {
-      const res = await apiClient.post(`/api/ai/${documentId}/quiz-sets`, { count, difficulty });
+      const res = await apiClient.post(`/api/ai/${documentId}/quiz-sets`, { count, difficulty }, { timeout: AI_TIMEOUT });
       const created = res.data;
       setActiveSet({ id: created.id, title: created.title, quizzes: created.quizzes });
-      setSets((prev) => [{ id: created.id, title: created.title, config_json: { count, difficulty }, created_at: created.created_at }, ...prev]);
+      if (created.unsaved) {
+        toast.warning("퀴즈는 생성됐지만 저장하지 못했습니다. 이 화면을 벗어나면 사라집니다.");
+      } else {
+        setSets((prev) => [{ id: created.id, title: created.title, config_json: { count, difficulty }, created_at: created.created_at }, ...prev]);
+      }
       setShowForm(false);
-    } catch {
+    } catch (e) {
+      toast.error(errorMessage(e, "퀴즈 생성에 실패했습니다. 잠시 후 다시 시도해주세요."));
     } finally {
       setCreating(false);
     }

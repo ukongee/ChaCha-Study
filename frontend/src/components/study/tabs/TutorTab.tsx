@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef } from "react";
 import apiClient from "@/lib/api/client";
+import { toast } from "sonner";
+import { errorMessage, AI_TIMEOUT } from "@/lib/errorMessage";
 import MarkdownText from "@/components/ui/MarkdownText";
 import type { ChatMessage } from "@/types/study.types";
 import { Send, Loader2, RefreshCw, BookOpen, Trash2 } from "lucide-react";
@@ -43,9 +45,10 @@ export default function TutorTab({ documentId }: Props) {
   async function generateWiki(force = false) {
     setGeneratingWiki(true);
     try {
-      await apiClient.post(`/api/ai/${documentId}/wiki`, { force });
+      await apiClient.post(`/api/ai/${documentId}/wiki`, { force }, { timeout: AI_TIMEOUT });
       setHasWiki(true);
-    } catch {
+    } catch (e) {
+      toast.error(errorMessage(e, "Wiki 생성에 실패했습니다. 잠시 후 다시 시도해주세요."));
     } finally {
       setGeneratingWiki(false);
     }
@@ -65,13 +68,12 @@ export default function TutorTab({ documentId }: Props) {
     setMessages((prev) => [...prev, { role: "user", content: question }]);
 
     try {
-      const res = await apiClient.post(`/api/ai/${documentId}/chat`, { question });
-      if (res.data?.needsWiki) setHasWiki(false);
+      const res = await apiClient.post(`/api/ai/${documentId}/chat`, { question }, { timeout: AI_TIMEOUT });
       setMessages((prev) => [...prev, res.data]);
-    } catch {
+    } catch (e) {
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: "답변 생성에 실패했습니다. 다시 시도해주세요." },
+        { role: "assistant", content: errorMessage(e, "답변 생성에 실패했습니다. 다시 시도해주세요.") },
       ]);
     } finally {
       setSending(false);
@@ -116,61 +118,6 @@ export default function TutorTab({ documentId }: Props) {
     );
   }
 
-  // ── Wiki 미생성 ───────────────────────────────────────────────────
-  if (!hasWiki) {
-    return (
-      <div className="flex flex-col h-full">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D1D9F0] bg-white shrink-0">
-          <h2 className="text-base font-bold text-[#0F1729]">AI Tutor</h2>
-        </div>
-        <div className="flex-1 flex flex-col items-center justify-center gap-5 px-6">
-          <img src="/chacha.webp" alt="차차" className="w-16 h-16 object-contain opacity-50" />
-          <div className="text-center">
-            <p className="text-base font-bold text-[#0F1729] mb-1">Wiki 기반 AI 튜터</p>
-            <p className="text-sm text-[#5B6887] leading-relaxed">
-              강의자료를 기반으로 학습용 Wiki를 먼저 생성해야 합니다.
-            </p>
-            <p className="text-sm text-[#8B96B0] mt-1">
-              Wiki 생성 후 자유롭게 질문하세요.
-            </p>
-          </div>
-
-          <div className="w-full max-w-xs space-y-3">
-            <div className="bg-[#EEF2FF] border border-[#A8B8E8] rounded-xl p-3 text-xs text-[#3B4A6B] leading-relaxed">
-              <p className="font-semibold text-[#1A3FAA] mb-1.5">Wiki 기반 학습이란?</p>
-              <ul className="space-y-1">
-                <li>• 강의 핵심 개념을 섹션별로 구조화</li>
-                <li>• 질문과 관련된 섹션만 선택하여 답변</li>
-                <li>• 빠르고 일관된 학습 경험 제공</li>
-              </ul>
-            </div>
-
-            <button
-              onClick={() => generateWiki(false)}
-              disabled={generatingWiki}
-              className="w-full flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#1A3FAA] hover:bg-[#2B52CC] disabled:opacity-60 text-white text-base font-semibold transition shadow-md shadow-blue-200"
-            >
-              {generatingWiki ? (
-                <>
-                  <img src="/chacha.webp" alt="차차" className="w-5 h-5 object-contain animate-pulse" />
-                  Wiki 생성 중...
-                </>
-              ) : (
-                <>
-                  <BookOpen className="w-5 h-5" />
-                  Wiki 생성하기
-                </>
-              )}
-            </button>
-            <p className="text-xs text-center text-[#8B96B0]">
-              요약을 먼저 생성하면 더 정확한 Wiki가 만들어집니다
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   // ── 채팅 UI ───────────────────────────────────────────────────────
   return (
     <div className="flex flex-col h-full">
@@ -178,19 +125,29 @@ export default function TutorTab({ documentId }: Props) {
       <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D1D9F0] bg-white shrink-0">
         <div className="flex items-center gap-2">
           <h2 className="text-base font-bold text-[#0F1729]">AI Tutor</h2>
-          <span className="text-xs px-2 py-0.5 rounded-md bg-green-100 text-green-600 border border-green-200 font-medium">
-            Wiki 기반
-          </span>
+          {hasWiki ? (
+            <span className="text-xs px-2 py-0.5 rounded-md bg-green-100 text-green-600 border border-green-200 font-medium">
+              Wiki 기반
+            </span>
+          ) : (
+            <span className="text-xs px-2 py-0.5 rounded-md bg-[#EEF2FF] text-[#1A3FAA] border border-[#A8B8E8] font-medium">
+              강의자료 기반
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => generateWiki(true)}
+            onClick={() => generateWiki(!!hasWiki)}
             disabled={generatingWiki}
             className="flex items-center gap-1.5 text-sm text-[#8B96B0] hover:text-[#1A3FAA] disabled:opacity-40 transition font-medium"
-            title="Wiki 재생성"
+            title={hasWiki ? "Wiki 재생성" : "Wiki를 만들면 답변이 더 정확해집니다"}
           >
-            <RefreshCw className={`w-4 h-4 ${generatingWiki ? "animate-spin" : ""}`} />
-            Wiki 재생성
+            {hasWiki ? (
+              <RefreshCw className={`w-4 h-4 ${generatingWiki ? "animate-spin" : ""}`} />
+            ) : (
+              <BookOpen className={`w-4 h-4 ${generatingWiki ? "animate-pulse" : ""}`} />
+            )}
+            {hasWiki ? "Wiki 재생성" : "Wiki 만들기"}
           </button>
           {messages.length > 0 && (
             <button
@@ -208,7 +165,7 @@ export default function TutorTab({ documentId }: Props) {
       {generatingWiki && (
         <div className="mx-4 mt-3 flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200">
           <img src="/chacha.webp" alt="차차" className="w-4 h-4 object-contain animate-pulse" />
-          <p className="text-xs text-amber-700">Wiki를 재생성하는 중입니다...</p>
+          <p className="text-xs text-amber-700">Wiki를 생성하는 중입니다... (1~2분, 그동안에도 질문할 수 있어요)</p>
         </div>
       )}
 
@@ -219,7 +176,7 @@ export default function TutorTab({ documentId }: Props) {
             <img src="/chacha.webp" alt="차차" className="w-14 h-14 object-contain opacity-60" />
             <div>
               <p className="text-base font-semibold text-[#0F1729] mb-1">무엇이든 물어보세요!</p>
-              <p className="text-sm text-[#5B6887]">Wiki 내용을 기반으로 답변드립니다.</p>
+              <p className="text-sm text-[#5B6887]">강의자료 내용을 기반으로 답변드립니다.</p>
             </div>
             <div className="w-full max-w-xs space-y-2 mt-2">
               {[

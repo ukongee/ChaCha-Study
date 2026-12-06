@@ -10,6 +10,7 @@ import { SMART_MODEL } from "@/lib/ai/models";
 import { getSummaryContext, NO_LATEX_RULE } from "@/lib/ai/context";
 
 const MODEL = SMART_MODEL;
+export const maxDuration = 300;
 
 const EXAM_POINTS_SYSTEM = `당신은 대학교 시험 출제 전문가입니다.
 ${NO_LATEX_RULE}

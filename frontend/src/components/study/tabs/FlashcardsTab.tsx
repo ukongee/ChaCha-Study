@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback } from "react";
 import apiClient from "@/lib/api/client";
+import { toast } from "sonner";
+import { errorMessage, AI_TIMEOUT } from "@/lib/errorMessage";
 import type { FlashcardItem } from "@/types/study.types";
 import { ChevronLeft, ChevronRight, RotateCcw, X, Check, LayoutGrid, Plus, Loader2, ScanText, BookOpen } from "lucide-react";
 
@@ -194,12 +196,17 @@ export default function FlashcardsTab({ documentId }: { documentId: string }) {
         payload.pageFrom = Number(rangeFrom);
         payload.pageTo = Number(rangeTo);
       }
-      const res = await apiClient.post(`/api/ai/${documentId}/flashcard-sets`, payload);
+      const res = await apiClient.post(`/api/ai/${documentId}/flashcard-sets`, payload, { timeout: AI_TIMEOUT });
       const created = res.data;
       setActiveSet({ id: created.id, title: created.title, flashcards: created.flashcards });
-      setSets((prev) => [{ id: created.id, title: created.title, config_json: {}, created_at: created.created_at }, ...prev]);
+      if (created.unsaved) {
+        toast.warning("플래시카드는 생성됐지만 저장하지 못했습니다. 이 화면을 벗어나면 사라집니다.");
+      } else {
+        setSets((prev) => [{ id: created.id, title: created.title, config_json: {}, created_at: created.created_at }, ...prev]);
+      }
       setShowForm(false);
-    } catch {
+    } catch (e) {
+      toast.error(errorMessage(e, "플래시카드 생성에 실패했습니다. 잠시 후 다시 시도해주세요."));
     } finally {
       setCreating(false);
     }

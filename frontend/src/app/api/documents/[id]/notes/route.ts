@@ -12,7 +12,7 @@ export async function GET(_req: Request, { params }: Params) {
     .from("notes")
     .select("content, updated_at")
     .eq("document_id", id)
-    .single();
+    .maybeSingle();
 
   return Response.json({ content: data?.content ?? "", updated_at: data?.updated_at ?? null });
 }

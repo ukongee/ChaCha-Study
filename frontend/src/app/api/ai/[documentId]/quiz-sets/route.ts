@@ -8,6 +8,7 @@ import { createAiClient, createCompletion, getApiKey, ApiKeyMissingError, handle
 import { SMART_MODEL } from "@/lib/ai/models";
 
 const MODEL = SMART_MODEL;
+export const maxDuration = 300;
 
 interface Params { params: Promise<{ documentId: string }> }
 
@@ -70,7 +71,7 @@ export async function POST(req: Request, { params }: Params) {
     .from("documents")
     .select("extracted_text")
     .eq("id", documentId)
-    .single();
+    .maybeSingle();
   if (!doc) return new Response("Not found", { status: 404 });
 
   const difficultyDesc =
@@ -103,11 +104,17 @@ export async function POST(req: Request, { params }: Params) {
     });
   } catch (e) { return handleAiError(e); }
 
-  const toolCall = completion.choices[0].message.tool_calls?.[0];
-  if (!toolCall) return new Response("Function call failed", { status: 500 });
+  const toolCall = completion.choices?.[0]?.message?.tool_calls?.[0];
+  if (!toolCall) return new Response("문제 생성에 실패했습니다. 다시 시도해주세요.", { status: 502 });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const result = JSON.parse((toolCall as any).function.arguments);
+  let result: any;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    result = JSON.parse((toolCall as any).function.arguments);
+  } catch {
+    return new Response("AI 응답을 해석하지 못했습니다. 개수를 줄여 다시 시도해주세요.", { status: 502 });
+  }
 
   const diffLabel = difficulty === "EASY" ? "쉬움" : difficulty === "HARD" ? "어려움" : "보통";
   const title = `퀴즈 ${count}문제 (${diffLabel})`;
@@ -123,6 +130,17 @@ export async function POST(req: Request, { params }: Params) {
     .select("id, title, config_json, created_at")
     .single();
 
-  if (error) return new Response(error.message, { status: 500 });
+  if (error || !created) {
+    // DB 저장 실패해도 생성 결과는 사용자에게 반환 (세트 목록에는 남지 않음)
+    console.error("[quiz-sets] DB save failed:", error?.message);
+    return Response.json({
+      id: `unsaved-${Date.now()}`,
+      title,
+      config_json: "{}",
+      created_at: new Date().toISOString(),
+      quizzes: result.quizzes,
+      unsaved: true,
+    });
+  }
   return Response.json({ ...created, quizzes: result.quizzes });
 }

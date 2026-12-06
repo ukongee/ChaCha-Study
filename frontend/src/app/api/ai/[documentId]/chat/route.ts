@@ -12,10 +12,11 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { createAiClient, createCompletion, getApiKey, ApiKeyMissingError, handleAiError } from "@/lib/ai/client";
 import { SMART_MODEL } from "@/lib/ai/models";
-import { NO_LATEX_RULE } from "@/lib/ai/context";
+import { NO_LATEX_RULE, getSummaryContext } from "@/lib/ai/context";
 import type { WikiSection, WikiData } from "@/app/api/ai/[documentId]/wiki/route";
 
 const MODEL = SMART_MODEL;
+export const maxDuration = 300;
 /** 질문당 선택할 최대 섹션 수 */
 const MAX_SECTIONS = 4;
 
@@ -60,6 +61,45 @@ function selectRelevantSections(
   return relevant.length > 0 ? relevant : sections.slice(0, topK);
 }
 
+/**
+ * Wiki가 없을 때 사용할 섹션: 페이지별 원문(최대 40페이지) → 요약 → extracted_text 순.
+ */
+async function buildFallbackSections(documentId: string): Promise<WikiSection[]> {
+  const supabase = createServiceClient();
+  const { data: doc } = await supabase
+    .from("documents")
+    .select("extracted_text, page_texts_json")
+    .eq("id", documentId)
+    .maybeSingle();
+
+  let pageTexts: string[] = [];
+  try {
+    pageTexts = doc?.page_texts_json ? JSON.parse(doc.page_texts_json) : [];
+  } catch { /* ignore */ }
+
+  const pages = pageTexts
+    .map((t, i) => ({ t: (t ?? "").trim(), i }))
+    .filter((p) => p.t)
+    .slice(0, 40)
+    .map((p) => ({
+      title: `${p.i + 1}페이지`,
+      content: p.t.slice(0, 2000),
+      keywords: [] as string[],
+    }));
+  if (pages.length > 0) return pages;
+
+  const summary = await getSummaryContext(documentId, 10000);
+  const text = summary || (doc?.extracted_text ?? "");
+  if (!text.trim()) return [];
+
+  const CHUNK = 2000;
+  const chunks: WikiSection[] = [];
+  for (let i = 0; i < Math.min(text.length, 40000); i += CHUNK) {
+    chunks.push({ title: `본문 ${chunks.length + 1}`, content: text.slice(i, i + CHUNK), keywords: [] });
+  }
+  return chunks;
+}
+
 function tokenize(text: string): string[] {
   return text
     .toLowerCase()
@@ -87,36 +127,32 @@ export async function POST(req: Request, { params }: Params) {
 
   if (!question?.trim()) return new Response("질문이 비어있습니다.", { status: 400 });
 
-  // Wiki 로드
-  const { data: wikiCache } = await supabase
+  // Wiki 로드 — 없으면 요약/원문 기반으로 섹션을 즉석 구성 (Wiki 없이도 튜터 사용 가능)
+  const { data: wikiCache, error: wikiError } = await supabase
     .from("generated_contents")
     .select("content_json")
     .eq("document_id", documentId)
     .eq("content_type", "wiki")
-    .single();
+    .maybeSingle();
+  if (wikiError) console.error("[chat] wiki load error:", wikiError.message);
 
-  if (!wikiCache) {
-    return new Response(
-      JSON.stringify({
-        role: "assistant",
-        content: "아직 Wiki가 생성되지 않았습니다. AI Tutor 탭에서 'Wiki 생성하기' 버튼을 눌러 먼저 Wiki를 생성해주세요.",
-        sources: [],
-        needsWiki: true,
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } }
-    );
+  let sections: WikiSection[] = [];
+  if (wikiCache) {
+    try {
+      sections = (JSON.parse(wikiCache.content_json) as WikiData).sections ?? [];
+    } catch {
+      console.error("[chat] wiki JSON parse failed — falling back to document text");
+    }
   }
 
-  let wikiData: WikiData;
-  try {
-    wikiData = JSON.parse(wikiCache.content_json);
-  } catch {
-    return new Response("Wiki 데이터를 불러올 수 없습니다.", { status: 500 });
+  if (sections.length === 0) {
+    sections = await buildFallbackSections(documentId);
   }
 
-  const { sections } = wikiData;
-  if (!sections || sections.length === 0) {
-    return new Response("Wiki 섹션이 비어있습니다. Wiki를 재생성해주세요.", { status: 400 });
+  if (sections.length === 0) {
+    return new Response("문서 내용을 불러올 수 없습니다. 문서가 정상적으로 업로드되었는지 확인해주세요.", {
+      status: 400,
+    });
   }
 
   // 관련 섹션 선택
@@ -150,13 +186,13 @@ export async function POST(req: Request, { params }: Params) {
 ${NO_LATEX_RULE}
 
 [답변 규칙]
-1. 반드시 아래 [Wiki 내용]을 기반으로 답변하세요
-2. Wiki에 없는 내용은 "해당 내용은 Wiki에서 확인되지 않습니다"라고 답하고, 필요 시 일반 지식으로 보충하세요
+1. 반드시 아래 [강의자료 내용]을 기반으로 답변하세요
+2. 강의자료에 없는 내용은 "해당 내용은 강의자료에서 확인되지 않습니다"라고 답하고, 필요 시 일반 지식으로 보충하세요
 3. 시험 대비 관점으로 핵심을 먼저 설명하고, 필요시 구체적인 내용을 보충하세요
 4. 학생이 이해하기 쉽도록 친절하게 설명하세요
 5. 참고한 섹션을 답변 끝에 "📖 참고 섹션: [섹션명]" 형식으로 표시하세요
 
-[Wiki 내용]
+[강의자료 내용]
 ${contextText}`,
         },
         ...recentHistory.map((m: { role: string; content: string }) => ({

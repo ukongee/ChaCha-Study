@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import apiClient from "@/lib/api/client";
+import { toast } from "sonner";
+import { errorMessage, AI_TIMEOUT } from "@/lib/errorMessage";
 import TabShell from "@/components/study/TabShell";
 import type { MindmapResponse, MindmapNode } from "@/types/study.types";
 import { Loader2, Maximize2, ZoomIn, ZoomOut } from "lucide-react";
@@ -233,9 +235,10 @@ export default function MindmapTab({ documentId }: { documentId: string }) {
   async function generate(force = false) {
     setGenerating(true);
     try {
-      const res = await apiClient.post(`/api/ai/${documentId}/mindmap`, { force });
+      const res = await apiClient.post(`/api/ai/${documentId}/mindmap`, { force }, { timeout: AI_TIMEOUT });
       setData(res.data);
-    } catch {
+    } catch (e) {
+      toast.error(errorMessage(e, "마인드맵 생성에 실패했습니다. 잠시 후 다시 시도해주세요."));
     } finally {
       setGenerating(false);
     }

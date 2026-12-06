@@ -8,6 +8,7 @@ import { createAiClient, createCompletion, getApiKey, ApiKeyMissingError, handle
 import { SMART_MODEL } from "@/lib/ai/models";
 
 const MODEL = SMART_MODEL;
+export const maxDuration = 300;
 
 interface Params {
   params: Promise<{ documentId: string }>;

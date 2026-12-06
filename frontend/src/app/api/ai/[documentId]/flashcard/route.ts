@@ -10,6 +10,7 @@ import { FAST_MODEL } from "@/lib/ai/models";
 import { getSummaryContext, NO_LATEX_RULE } from "@/lib/ai/context";
 
 const MODEL = FAST_MODEL;
+export const maxDuration = 300;
 
 interface Params {
   params: Promise<{ documentId: string }>;
