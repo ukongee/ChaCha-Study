@@ -156,17 +156,44 @@ CREATE TABLE user_sessions (
 
 ---
 
+## Phase 7 — device_id를 identity 앵커로 (012_device_identity.sql)
+
+### 운영 중 발견한 문제
+Phase 5~6 구조에서 identity는 결국 **API 키 해시**로 찾아졌다.
+학생이 CNU AI 키를 **재발급**하면 새 해시 → 새 user_id → **기존 문서가 전부 사라진 것처럼** 보였다.
+"키가 바뀌어도 사람은 바뀌지 않는다"는 원칙을 세워 놓고, 키 재발급이라는 가장 흔한 경우를 놓친 것이다.
+
+### 구조
+```sql
+CREATE TABLE user_devices (
+  device_id  text PRIMARY KEY,          -- 브라우저 localStorage의 랜덤 UUID
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE
+);
+```
+
+`resolveUser` 해석 순서:
+1. `x-device-id`가 `user_devices`에 있으면 → 그 user (키가 바뀌어도 동일 인물)
+2. 없으면 API 키 해시로 → `user_api_keys` → (레거시) `documents.api_key_hash` → 신규 user 생성
+3. 해석된 user에 현재 기기를 바인딩, 키도 연결 (first-write-wins, 기존 매핑 덮어쓰지 않음)
+
+### Phase 4(device_id)와 무엇이 다른가
+Phase 4는 device_id를 **문서 컬럼**으로 두고 api_key_hash와 경쟁시켜 정합성이 깨졌다.
+Phase 7은 device_id를 **users에 대한 매핑 테이블**로 둔다.
+- 한 user가 여러 기기를 가질 수 있다 (새 기기는 같은 키로 들어오면 2번 경로로 같은 user에 바인딩)
+- 같은 기기에서 키를 바꾸면 1번 경로로 같은 user — 문서 유지
+- 클라이언트는 여전히 user_id를 보내지 않는다. device_id는 추측 불가능한 UUID로, 그 기기의 데이터에만 접근한다.
+- `user_devices` 테이블이 없으면(마이그레이션 전) 조용히 키 해시 경로로 동작한다 — 배포 순서에 안전.
+
+---
+
 ## 최종 구조 요약
 
 ```
-API 키 (credential, 클라이언트 localStorage)
-    ↓ SHA-256 해시
-user_api_keys.key_hash
-    ↓ JOIN
-users.id (identity, 영구 불변)
-    ↓
-documents.user_id
+device_id (기기 앵커, localStorage UUID) ──┐
+                                           ├─→ users.id (identity, 영구 불변) ─→ documents.user_id
+API 키 (credential) ─ SHA-256 ─ user_api_keys ┘
 ```
+device_id 매핑이 우선하고, 처음 보는 기기는 API 키로 찾은 뒤 기기를 바인딩한다.
 
 ---
 
@@ -177,7 +204,8 @@ documents.user_id
 | auth.users | BYOK와 구조적 충돌 |
 | api_key_hash = identity | credential ≠ identity |
 | device_id | 기기 종속성, 멀티 디바이스 불가 |
-| users + user_api_keys | **credential과 identity 분리** → 해결 |
+| users + user_api_keys | credential과 identity 분리 — 하지만 키 재발급 시 여전히 새 user |
+| users + user_devices | **기기 매핑을 identity 앵커로** → 키 재발급에도 유지 |
 
 **핵심 원칙**: 인증 수단(credential)과 식별자(identity)는 분리해야 한다.
 키가 바뀌어도 사람은 바뀌지 않는다.
