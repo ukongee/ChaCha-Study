@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState, useEffect } from "react";
+import { use, useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, FileText } from "lucide-react";
 import Link from "next/link";
@@ -26,6 +26,13 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]["key"];
 
+// PDF ↔ 스튜디오 패널 너비 (%). 드래그로 조절하고 브라우저에 기억한다.
+const SPLIT_KEY = "chacha_split_pct";
+const SPLIT_DEFAULT = 45;
+const SPLIT_MIN = 25;
+const SPLIT_MAX = 75;
+const clampSplit = (v: number) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, v));
+
 export default function StudyWorkspacePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [activeTab, setActiveTab] = useState<TabKey>("summary");
@@ -41,6 +48,54 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
     );
   });
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [splitPct, setSplitPct] = useState<number>(() => {
+    if (typeof window === "undefined") return SPLIT_DEFAULT;
+    const saved = Number(localStorage.getItem(SPLIT_KEY));
+    return saved ? clampSplit(saved) : SPLIT_DEFAULT;
+  });
+  const [dragging, setDragging] = useState(false);
+
+  const saveSplit = (v: number) => {
+    try { localStorage.setItem(SPLIT_KEY, String(Math.round(v * 10) / 10)); } catch { /* ignore */ }
+  };
+  const pctFromClientX = (clientX: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return splitPct;
+    return clampSplit(((clientX - rect.left) / rect.width) * 100);
+  };
+  const onDividerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+  };
+  const onDividerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragging) setSplitPct(pctFromClientX(e.clientX));
+  };
+  const onDividerPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragging) return;
+    setDragging(false);
+    const v = pctFromClientX(e.clientX);
+    setSplitPct(v);
+    saveSplit(v);
+  };
+  const onDividerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 10 : 2;
+    let v: number | null = null;
+    if (e.key === "ArrowLeft") v = clampSplit(splitPct - step);
+    else if (e.key === "ArrowRight") v = clampSplit(splitPct + step);
+    else if (e.key === "Home") v = SPLIT_MIN;
+    else if (e.key === "End") v = SPLIT_MAX;
+    if (v === null) return;
+    e.preventDefault();
+    setSplitPct(v);
+    saveSplit(v);
+  };
+  const resetSplit = () => {
+    setSplitPct(SPLIT_DEFAULT);
+    saveSplit(SPLIT_DEFAULT);
+  };
 
   const { data: doc, isLoading } = useQuery({
     queryKey: ["document", id],
@@ -76,9 +131,15 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#F0F4FF]">
+    <div
+      ref={containerRef}
+      className={`flex h-screen overflow-hidden bg-[#F0F4FF] ${dragging ? "select-none cursor-col-resize" : ""}`}
+    >
+      {/* 드래그 중에는 PDF iframe이 마우스 이벤트를 가로채지 않게 전체를 덮는다 */}
+      {dragging && <div className="fixed inset-0 z-50 cursor-col-resize" />}
+
       {/* ── Left: PDF Viewer ──────────────────────────────────── */}
-      <div className="w-[45%] min-w-0 flex flex-col border-r border-[#D1D9F0] bg-white">
+      <div style={{ width: `${splitPct}%` }} className="shrink-0 min-w-0 flex flex-col bg-white">
         {/* PDF header */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[#D1D9F0] shrink-0 bg-white">
           <Link href="/study" className="text-[#8B96B0] hover:text-[#1A3FAA] transition">
@@ -144,6 +205,42 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
               PDF를 불러올 수 없습니다.
             </div>
           )}
+        </div>
+      </div>
+
+      {/* ── Divider (드래그로 크기 조절, 더블클릭 시 기본값) ───────── */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="PDF와 학습 패널 크기 조절"
+        aria-valuemin={SPLIT_MIN}
+        aria-valuemax={SPLIT_MAX}
+        aria-valuenow={Math.round(splitPct)}
+        tabIndex={0}
+        title="드래그해서 크기 조절 · 더블클릭하면 원래대로"
+        onPointerDown={onDividerPointerDown}
+        onPointerMove={onDividerPointerMove}
+        onPointerUp={onDividerPointerUp}
+        onPointerCancel={onDividerPointerUp}
+        onDoubleClick={resetSplit}
+        onKeyDown={onDividerKeyDown}
+        className="group relative z-[60] w-2 -mx-[3px] shrink-0 cursor-col-resize touch-none flex items-center justify-center outline-none"
+      >
+        <div
+          className={`absolute inset-y-0 left-1/2 -translate-x-1/2 transition-all ${
+            dragging ? "w-[3px] bg-[#1A3FAA]" : "w-px bg-[#D1D9F0] group-hover:w-[3px] group-hover:bg-[#A8B8E8] group-focus-visible:w-[3px] group-focus-visible:bg-[#1A3FAA]"
+          }`}
+        />
+        <div
+          className={`relative h-10 w-[7px] rounded-full border flex flex-col items-center justify-center gap-[3px] transition ${
+            dragging
+              ? "bg-[#1A3FAA] border-[#1A3FAA]"
+              : "bg-white border-[#D1D9F0] shadow-sm group-hover:border-[#A8B8E8]"
+          }`}
+        >
+          {[0, 1, 2].map((i) => (
+            <span key={i} className={`block w-[3px] h-[3px] rounded-full ${dragging ? "bg-white" : "bg-[#8B96B0]"}`} />
+          ))}
         </div>
       </div>
 
