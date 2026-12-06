@@ -7,7 +7,7 @@
  *   어떤 종류의 메모를 남겼는지 한눈에 보인다.
  * - 종류: 필기 / 핵심 / 질문 / 시험 — 코넬 노트의 "필기 + 단서(질문) + 요약" 구조를
  *   페이지 단위로 옮긴 것. 질문은 해결 체크가 가능하고, 모아보기에서 복습한다.
- * - 페이지를 고르면 왼쪽 PDF 뷰어도 그 페이지로 이동한다 (PDF 연동).
+ * - 페이지를 고르면 왼쪽 PDF 뷰어도 그 페이지로 이동한다.
  *
  * 저장: 기존 notes.content 컬럼에 버전 있는 JSON으로 저장한다 (DB 변경 없음).
  *       예전 자유 텍스트 메모는 "전체" 메모 한 개로 자동 이전된다.
@@ -16,8 +16,8 @@
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Loader2, Check, AlertCircle, ChevronLeft, ChevronRight, FileText, PenLine, Star,
-  HelpCircle, Target, Trash2, Search, Copy, LayoutList, Rows3, Link2,
+  Loader2, Check, AlertCircle, ChevronLeft, ChevronRight, PenLine, Star,
+  HelpCircle, Target, Trash2, Search, Copy, LayoutList, Rows3,
 } from "lucide-react";
 import { toast } from "sonner";
 import apiClient from "@/lib/api/client";
@@ -226,9 +226,6 @@ export default function NotesTab({ documentId, pageCount = 0, onJumpToPage }: Pr
   const [view, setView] = useState<View>("pages");
   const [page, setPage] = useState(1);
   const [onlyWithMemos, setOnlyWithMemos] = useState(false);
-  const [syncPdf, setSyncPdf] = useState<boolean>(() =>
-    typeof window === "undefined" ? true : localStorage.getItem("chacha_notes_sync_pdf") !== "0"
-  );
 
   const [draft, setDraft] = useState("");
   const [draftTag, setDraftTag] = useState<Tag>("note");
@@ -341,11 +338,11 @@ export default function NotesTab({ documentId, pageCount = 0, onJumpToPage }: Pr
   const pagesWithMemos = byPage.size - (byPage.has(0) ? 1 : 0);
 
   // ── 동작 ────────────────────────────────────────────────────────────────
-  function goToPage(p: number, opts: { jump?: boolean } = {}) {
+  function goToPage(p: number) {
     const clamped = Math.min(Math.max(p, 0), totalPages);
     setPage(clamped);
     setView("pages");
-    if (clamped > 0 && (opts.jump ?? syncPdf)) onJumpToPage?.(clamped);
+    if (clamped > 0) onJumpToPage?.(clamped);
     requestAnimationFrame(() => {
       railRef.current?.querySelector(`[data-page="${clamped}"]`)?.scrollIntoView({ block: "nearest" });
     });
@@ -372,12 +369,6 @@ export default function NotesTab({ documentId, pageCount = 0, onJumpToPage }: Pr
         action: { label: "되돌리기", onClick: () => commit([...next, removed]) },
       });
     }
-  }
-
-  function toggleSync() {
-    const next = !syncPdf;
-    setSyncPdf(next);
-    localStorage.setItem("chacha_notes_sync_pdf", next ? "1" : "0");
   }
 
   async function copyAll() {
@@ -419,7 +410,7 @@ export default function NotesTab({ documentId, pageCount = 0, onJumpToPage }: Pr
     .sort((a, b) => a.page - b.page || a.createdAt.localeCompare(b.createdAt));
 
   return (
-    <div className="flex flex-col h-full bg-[#F7F9FE]">
+    <div className="@container flex flex-col h-full bg-[#F7F9FE]">
       {/* 헤더 */}
       <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#D1D9F0] bg-white shrink-0">
         <div className="flex items-center gap-3 min-w-0">
@@ -443,7 +434,7 @@ export default function NotesTab({ documentId, pageCount = 0, onJumpToPage }: Pr
               )}
             </button>
           </div>
-          <span className="text-xs text-[#8B96B0] truncate hidden md:inline">
+          <span className="text-xs text-[#8B96B0] truncate hidden @xl:inline">
             {memos.length > 0 ? `${pagesWithMemos}개 페이지 · 메모 ${memos.length}개` : ""}
           </span>
         </div>
@@ -463,7 +454,7 @@ export default function NotesTab({ documentId, pageCount = 0, onJumpToPage }: Pr
       {view === "pages" ? (
         <div className="flex-1 flex overflow-hidden">
           {/* 페이지 레일 */}
-          <aside className="w-48 shrink-0 border-r border-[#E3E8F5] bg-white flex flex-col">
+          <aside className="w-36 @2xl:w-48 shrink-0 border-r border-[#E3E8F5] bg-white flex flex-col">
             <div className="px-3 py-2 border-b border-[#EEF2FF] flex items-center justify-between">
               <span className="text-xs font-semibold text-[#8B96B0]">페이지</span>
               <label className="flex items-center gap-1 text-[11px] text-[#8B96B0] cursor-pointer select-none">
@@ -519,27 +510,6 @@ export default function NotesTab({ documentId, pageCount = 0, onJumpToPage }: Pr
                 </h3>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                {page > 0 && onJumpToPage && (
-                  <>
-                    <button
-                      onClick={toggleSync}
-                      title="페이지를 바꾸면 PDF도 함께 이동"
-                      className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium border transition ${
-                        syncPdf ? "text-[#1A3FAA] border-[#A8B8E8] bg-[#EEF2FF]" : "text-[#8B96B0] border-[#D1D9F0]"
-                      }`}
-                    >
-                      <Link2 className="w-3.5 h-3.5" /> PDF 연동
-                    </button>
-                    {!syncPdf && (
-                      <button
-                        onClick={() => onJumpToPage(page)}
-                        className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-[#5B6887] border border-[#D1D9F0] hover:bg-[#F0F4FF]"
-                      >
-                        <FileText className="w-3.5 h-3.5" /> PDF에서 보기
-                      </button>
-                    )}
-                  </>
-                )}
                 <button onClick={() => goToPage(page - 1)} disabled={page <= 0} aria-label="이전 페이지"
                   className="p-1.5 rounded-md text-[#5B6887] hover:bg-[#EEF2FF] disabled:opacity-30">
                   <ChevronLeft className="w-4 h-4" />
@@ -564,20 +534,21 @@ export default function NotesTab({ documentId, pageCount = 0, onJumpToPage }: Pr
                 placeholder={`${page === 0 ? "문서 전체" : `${page}페이지`}에 ${TAGS[draftTag].label} 메모 — ${TAGS[draftTag].hint}`}
                 className="w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[15px] text-[#1A2050] placeholder-[#B0BAD0] leading-relaxed focus:outline-none"
               />
-              <div className="flex items-center gap-1.5 px-3 pb-2.5">
+              <div className="flex items-center gap-1.5 px-3 pb-2.5 min-w-0">
                 {TAG_ORDER.map((k) => {
                   const I = TAGS[k].icon;
                   const on = draftTag === k;
                   return (
                     <button key={k} onClick={() => setDraftTag(k)}
-                      className={`flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-medium transition ${on ? TAGS[k].chipOn : TAGS[k].chip}`}>
+                      className={`shrink-0 whitespace-nowrap flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-medium transition ${on ? TAGS[k].chipOn : TAGS[k].chip}`}>
                       <I className="w-3 h-3" /> {TAGS[k].label}
                     </button>
                   );
                 })}
-                <span className="ml-auto text-[11px] text-[#B0BAD0] hidden sm:inline">Enter 추가 · Shift+Enter 줄바꿈</span>
+                <span className="flex-1 min-w-0" />
+                <span className="text-[11px] text-[#B0BAD0] whitespace-nowrap hidden @2xl:inline">Enter 추가 · Shift+Enter 줄바꿈</span>
                 <button onClick={addMemo} disabled={!draft.trim()}
-                  className="px-3 py-1 rounded-lg bg-[#1A3FAA] text-white text-xs font-semibold disabled:opacity-30 hover:bg-[#2B52CC] transition">
+                  className="shrink-0 whitespace-nowrap px-3 py-1 rounded-lg bg-[#1A3FAA] text-white text-xs font-semibold disabled:opacity-30 hover:bg-[#2B52CC] transition">
                   추가
                 </button>
               </div>
@@ -655,7 +626,7 @@ export default function NotesTab({ documentId, pageCount = 0, onJumpToPage }: Pr
                 return (
                   <Fragment key={m.id}>
                     {newPage && (
-                      <button onClick={() => goToPage(m.page, { jump: true })}
+                      <button onClick={() => goToPage(m.page)}
                         className={`flex items-center gap-2 text-left group ${i === 0 ? "" : "mt-5"} mb-2`}>
                         <span className="text-xs font-bold text-[#1A3FAA] tabular-nums">{m.page === 0 ? "전체" : `${m.page}페이지`}</span>
                         <span className="text-xs text-[#8B96B0] truncate group-hover:text-[#1A3FAA]">{m.page ? pageTitles?.[m.page] ?? "" : ""}</span>

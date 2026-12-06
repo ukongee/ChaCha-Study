@@ -16,6 +16,12 @@
 /** 긴 해설·추론이 필요한 작업: 요약, 퀴즈, 마인드맵, 위키, 개념, 시험포인트, 채팅 */
 export const SMART_MODEL = process.env.AI_SMART_MODEL ?? "claude-sonnet-4-6";
 
+/**
+ * AI 튜터 답변. 실측(약 3.8만 자 컨텍스트, 스트리밍): sonnet-4-6 첫 글자 1.3s/완료 14.4s,
+ * sonnet-5-5 2.7s/7.1s, haiku-4-5 0.9s/4.5s. 답변 품질과 속도를 같이 보고 sonnet-5-5.
+ */
+export const TUTOR_MODEL = process.env.AI_TUTOR_MODEL ?? "claude-sonnet-5-5";
+
 /** 짧고 빠른 생성 작업: 플래시카드, 암기 */
 export const FAST_MODEL = process.env.AI_FAST_MODEL ?? "claude-haiku-4-5-20251001";
 

@@ -69,6 +69,33 @@ export async function createCompletion(
   throw lastError;
 }
 
+/**
+ * 스트리밍 버전. 404(모델 없음)는 첫 응답 전에 나므로 같은 방식으로 대체 모델을 시도할 수 있다.
+ */
+export async function createCompletionStream(
+  ai: OpenAI,
+  params: Omit<OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming, "stream">
+) {
+  const candidates: string[] = [];
+  for (const m of [params.model, ...FALLBACK_MODELS]) {
+    if (m && !candidates.includes(m)) candidates.push(m);
+  }
+  let lastError: unknown;
+  for (const model of candidates) {
+    try {
+      return await ai.chat.completions.create({ ...params, model, stream: true });
+    } catch (e) {
+      lastError = e;
+      if (e instanceof OpenAI.APIError && e.status === 404) {
+        console.warn(`[ai] 모델 "${model}" 이(가) 게이트웨이에 없음 (404) — 다음 후보로 재시도`);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw lastError;
+}
+
 /** 게이트웨이가 돌려준 오류 본문에서 사람이 읽을 메시지를 뽑아낸다 */
 function gatewayDetail(e: InstanceType<typeof OpenAI.APIError>): string {
   const body: unknown = e.error;

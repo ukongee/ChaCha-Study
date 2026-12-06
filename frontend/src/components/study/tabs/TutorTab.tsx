@@ -2,7 +2,9 @@
 
 import { useState, useEffect, useRef } from "react";
 import apiClient from "@/lib/api/client";
-import { errorMessage, AI_TIMEOUT } from "@/lib/errorMessage";
+import { AI_TIMEOUT } from "@/lib/errorMessage";
+import { getStoredApiKey } from "@/hooks/useApiKey";
+import { getDeviceId } from "@/hooks/useDeviceId";
 import MarkdownText from "@/components/ui/MarkdownText";
 import type { ChatMessage } from "@/types/study.types";
 import { Send, Loader2, Trash2, FileText } from "lucide-react";
@@ -31,9 +33,9 @@ export default function TutorTab({ documentId, onJumpToPage }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 새 메시지 도착 시 스크롤
+  // 새 메시지 도착 시 스크롤 (스트리밍 중에는 부드러운 스크롤이 밀리므로 즉시)
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    bottomRef.current?.scrollIntoView({ behavior: sending ? "auto" : "smooth" });
   }, [messages, sending]);
 
   async function sendMessage() {
@@ -49,15 +51,75 @@ export default function TutorTab({ documentId, onJumpToPage }: Props) {
     // 낙관적 업데이트
     setMessages((prev) => [...prev, { role: "user", content: question }]);
 
+    // 마지막 assistant 메시지(스트리밍 중인 답변)를 갱신
+    const patchAnswer = (patch: (m: ChatMessage) => ChatMessage) =>
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (last?.role === "assistant") return [...prev.slice(0, -1), patch(last)];
+        return [...prev, patch({ role: "assistant", content: "" })];
+      });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), AI_TIMEOUT);
     try {
-      const res = await apiClient.post(`/api/ai/${documentId}/chat`, { question }, { timeout: AI_TIMEOUT });
-      setMessages((prev) => [...prev, res.data]);
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const key = getStoredApiKey();
+      if (key) headers["X-AI-Api-Key"] = key;
+      const deviceId = getDeviceId();
+      if (deviceId) headers["X-Device-Id"] = deviceId;
+
+      const res = await fetch(`/api/ai/${documentId}/chat`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ question }),
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        const text = (await res.text().catch(() => "")).trim();
+        const msg =
+          res.status === 504 ? "답변이 너무 오래 걸려 중단됐습니다. 질문을 조금 좁혀서 다시 물어봐 주세요."
+          : text && text.length < 300 && !text.startsWith("<") ? text
+          : "답변 생성에 실패했습니다. 다시 시도해주세요.";
+        patchAnswer(() => ({ role: "assistant", content: msg }));
+        return;
+      }
+
+      // NDJSON: {"t":"delta","v":"..."} … {"t":"done","sources":[...]} | {"t":"error","v":"..."}
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          let ev: { t: string; v?: string; sources?: ChatMessage["sources"] };
+          try { ev = JSON.parse(line); } catch { continue; }
+          if (ev.t === "delta" && ev.v) {
+            const v = ev.v;
+            patchAnswer((m) => ({ ...m, content: m.content + v }));
+          } else if (ev.t === "done") {
+            patchAnswer((m) => ({ ...m, sources: ev.sources ?? [] }));
+          } else if (ev.t === "error") {
+            const v = ev.v ?? "답변 생성에 실패했습니다.";
+            patchAnswer((m) => ({ ...m, content: m.content ? `${m.content}\n\n⚠️ ${v}` : v }));
+          }
+        }
+      }
     } catch (e) {
-      setMessages((prev) => [
-        ...prev,
-        { role: "assistant", content: errorMessage(e, "답변 생성에 실패했습니다. 다시 시도해주세요.") },
-      ]);
+      const aborted = e instanceof DOMException && e.name === "AbortError";
+      patchAnswer((m) => ({
+        ...m,
+        content: aborted
+          ? "답변이 너무 오래 걸려 중단됐습니다. 다시 시도해주세요."
+          : "네트워크 오류로 답변을 받지 못했습니다. 다시 시도해주세요.",
+      }));
     } finally {
+      clearTimeout(timer);
       setSending(false);
     }
   }
@@ -208,7 +270,7 @@ export default function TutorTab({ documentId, onJumpToPage }: Props) {
         ))}
 
         {/* 답변 생성 중 */}
-        {sending && (
+        {sending && messages[messages.length - 1]?.role === "user" && (
           <div className="flex justify-start">
             <img
               src="/chacha.webp"
