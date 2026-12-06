@@ -82,11 +82,6 @@ export const documentsApi = {
     }
   },
 
-  ingestDocument: async (id: string): Promise<{ chunkCount: number }> => {
-    const res = await apiClient.post(`/api/documents/${id}/ingest`);
-    return res.data;
-  },
-
   deleteDocument: async (id: string): Promise<void> => {
     await apiClient.delete(`/api/documents/${id}`);
   },

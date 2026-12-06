@@ -174,7 +174,7 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
           <div className={`h-full overflow-y-auto ${activeTab === "quiz"        ? "" : "hidden"}`}><QuizTab        documentId={id} /></div>
           <div className={`h-full overflow-y-auto ${activeTab === "flashcards"  ? "" : "hidden"}`}><FlashcardsTab  documentId={id} /></div>
           <div className={`h-full overflow-hidden ${activeTab === "notes"       ? "" : "hidden"}`}><NotesTab       documentId={id} pageCount={doc.pageCount} onJumpToPage={doc.fileType === "PDF" && !isIOS ? jumpPdfTo : undefined} /></div>
-          <div className={`h-full overflow-hidden ${activeTab === "tutor"       ? "" : "hidden"}`}><TutorTab       documentId={id} /></div>
+          <div className={`h-full overflow-hidden ${activeTab === "tutor"       ? "" : "hidden"}`}><TutorTab       documentId={id} onJumpToPage={doc.fileType === "PDF" && !isIOS ? jumpPdfTo : undefined} /></div>
         </div>
       </div>
     </div>

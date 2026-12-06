@@ -2,38 +2,32 @@
 
 import { useState, useEffect, useRef } from "react";
 import apiClient from "@/lib/api/client";
-import { toast } from "sonner";
 import { errorMessage, AI_TIMEOUT } from "@/lib/errorMessage";
 import MarkdownText from "@/components/ui/MarkdownText";
 import type { ChatMessage } from "@/types/study.types";
-import { Send, Loader2, RefreshCw, BookOpen, Trash2 } from "lucide-react";
+import { Send, Loader2, Trash2, FileText } from "lucide-react";
 
 interface Props {
   documentId: string;
+  /** 답변이 인용한 페이지를 누르면 PDF 뷰어를 그 페이지로 이동 */
+  onJumpToPage?: (page: number) => void;
 }
 
-export default function TutorTab({ documentId }: Props) {
+export default function TutorTab({ documentId, onJumpToPage }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [hasWiki, setHasWiki] = useState<boolean | null>(null);
-  const [generatingWiki, setGeneratingWiki] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Wiki 존재 여부 및 대화 기록 로드
+  // 대화 기록 로드
   useEffect(() => {
-    Promise.all([
-      apiClient
-        .get(`/api/ai/${documentId}/wiki`)
-        .then(() => setHasWiki(true))
-        .catch(() => setHasWiki(false)),
-      apiClient
-        .get(`/api/ai/${documentId}/chat`)
-        .then((res) => setMessages(res.data ?? []))
-        .catch(() => {}),
-    ]).finally(() => setLoadingHistory(false));
+    apiClient
+      .get(`/api/ai/${documentId}/chat`)
+      .then((res) => setMessages(res.data ?? []))
+      .catch(() => {})
+      .finally(() => setLoadingHistory(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -41,18 +35,6 @@ export default function TutorTab({ documentId }: Props) {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
-
-  async function generateWiki(force = false) {
-    setGeneratingWiki(true);
-    try {
-      await apiClient.post(`/api/ai/${documentId}/wiki`, { force }, { timeout: AI_TIMEOUT });
-      setHasWiki(true);
-    } catch (e) {
-      toast.error(errorMessage(e, "Wiki 생성에 실패했습니다. 잠시 후 다시 시도해주세요."));
-    } finally {
-      setGeneratingWiki(false);
-    }
-  }
 
   async function sendMessage() {
     const question = input.trim();
@@ -125,30 +107,11 @@ export default function TutorTab({ documentId }: Props) {
       <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D1D9F0] bg-white shrink-0">
         <div className="flex items-center gap-2">
           <h2 className="text-base font-bold text-[#0F1729]">AI Tutor</h2>
-          {hasWiki ? (
-            <span className="text-xs px-2 py-0.5 rounded-md bg-green-100 text-green-600 border border-green-200 font-medium">
-              Wiki 기반
-            </span>
-          ) : (
-            <span className="text-xs px-2 py-0.5 rounded-md bg-[#EEF2FF] text-[#1A3FAA] border border-[#A8B8E8] font-medium">
-              강의자료 기반
-            </span>
-          )}
+          <span className="text-xs px-2 py-0.5 rounded-md bg-[#EEF2FF] text-[#1A3FAA] border border-[#A8B8E8] font-medium">
+            강의자료 기반
+          </span>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => generateWiki(!!hasWiki)}
-            disabled={generatingWiki}
-            className="flex items-center gap-1.5 text-sm text-[#8B96B0] hover:text-[#1A3FAA] disabled:opacity-40 transition font-medium"
-            title={hasWiki ? "Wiki 재생성" : "Wiki를 만들면 답변이 더 정확해집니다"}
-          >
-            {hasWiki ? (
-              <RefreshCw className={`w-4 h-4 ${generatingWiki ? "animate-spin" : ""}`} />
-            ) : (
-              <BookOpen className={`w-4 h-4 ${generatingWiki ? "animate-pulse" : ""}`} />
-            )}
-            {hasWiki ? "Wiki 재생성" : "Wiki 만들기"}
-          </button>
           {messages.length > 0 && (
             <button
               onClick={clearHistory}
@@ -160,14 +123,6 @@ export default function TutorTab({ documentId }: Props) {
           )}
         </div>
       </div>
-
-      {/* Wiki 재생성 중 배너 */}
-      {generatingWiki && (
-        <div className="mx-4 mt-3 flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200">
-          <img src="/chacha.webp" alt="차차" className="w-4 h-4 object-contain animate-pulse" />
-          <p className="text-xs text-amber-700">Wiki를 생성하는 중입니다... (1~2분, 그동안에도 질문할 수 있어요)</p>
-        </div>
-      )}
 
       {/* 메시지 목록 */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
@@ -224,16 +179,27 @@ export default function TutorTab({ documentId }: Props) {
               {/* 참고 섹션 */}
               {msg.role === "assistant" && msg.sources && msg.sources.length > 0 && (
                 <div className="mt-2 pt-2 border-t border-[#D1D9F0]">
-                  <p className="text-xs text-[#8B96B0] font-medium mb-1">참고 섹션</p>
+                  <p className="text-xs text-[#8B96B0] font-medium mb-1">참고한 곳</p>
                   <div className="flex flex-wrap gap-1">
-                    {msg.sources.map((s, j) => (
-                      <span
-                        key={j}
-                        className="text-xs px-2 py-0.5 rounded bg-[#EEF2FF] text-[#1A3FAA] border border-[#A8B8E8]"
-                      >
-                        {s.sectionTitle ?? (s.page ? `p.${s.page}` : "참고")}
-                      </span>
-                    ))}
+                    {msg.sources.map((src, j) =>
+                      src.page && onJumpToPage ? (
+                        <button
+                          key={j}
+                          onClick={() => onJumpToPage(src.page!)}
+                          title="PDF에서 이 페이지 보기"
+                          className="flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-[#EEF2FF] text-[#1A3FAA] border border-[#A8B8E8] hover:bg-[#1A3FAA] hover:text-white transition"
+                        >
+                          <FileText className="w-3 h-3" /> p.{src.page}
+                        </button>
+                      ) : (
+                        <span
+                          key={j}
+                          className="text-xs px-2 py-0.5 rounded bg-[#EEF2FF] text-[#1A3FAA] border border-[#A8B8E8]"
+                        >
+                          {src.sectionTitle ?? (src.page ? `p.${src.page}` : "참고")}
+                        </span>
+                      )
+                    )}
                   </div>
                 </div>
               )}
@@ -293,7 +259,7 @@ export default function TutorTab({ documentId }: Props) {
           </button>
         </div>
         <p className="text-xs text-[#8B96B0] mt-1.5 text-center">
-          Wiki 섹션을 분석하여 관련 내용으로 답변합니다
+          강의자료를 근거로, 참고한 페이지와 함께 답변합니다
         </p>
       </div>
     </div>

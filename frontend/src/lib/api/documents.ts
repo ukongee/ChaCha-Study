@@ -28,14 +28,4 @@ export const documentsApi = {
   deleteDocument: async (id: string): Promise<void> => {
     await apiClient.delete(`/api/documents/${id}`);
   },
-
-  /** 업로드 후 RAG 인제스트 트리거 */
-  ingestDocument: async (id: string): Promise<{ chunkCount: number }> => {
-    const res = await apiClient.post<{ chunkCount: number }>(
-      `/api/documents/${id}/ingest`,
-      {},
-      { timeout: 300000 } // 임베딩 최대 5분
-    );
-    return res.data;
-  },
 };

@@ -33,3 +33,11 @@ export const FALLBACK_MODELS: string[] = (
   .split(",")
   .map((m) => m.trim())
   .filter(Boolean);
+
+/**
+ * 임베딩 모델 (AI 튜터의 큰 문서 검색용). 1024차원 — document_chunks.embedding vector(1024)와 맞아야 한다.
+ * text-embedding-3-small은 게이트웨이에 있지만 한↔영 의미 매칭이 안 돼서(퀵정렬↔Quick Sort 0.18,
+ * 무관한 문장과 같은 점수) 강의자료(영문 용어 + 한국어 질문)에 맞지 않는다. qwen은 0.85.
+ */
+export const EMBEDDING_MODEL = process.env.AI_EMBEDDING_MODEL ?? "qwen3.7-text-embedding";
+export const EMBEDDING_DIM = 1024;
