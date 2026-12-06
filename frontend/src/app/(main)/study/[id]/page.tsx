@@ -31,6 +31,9 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
   const [activeTab, setActiveTab] = useState<TabKey>("summary");
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [pdfFetchError, setPdfFetchError] = useState(false);
+  // 메모 탭에서 고른 페이지로 PDF 뷰어 이동 (#page=N). key로 다시 마운트해 확실히 이동시킨다.
+  const [pdfJump, setPdfJump] = useState<{ page: number; n: number } | null>(null);
+  const jumpPdfTo = (page: number) => setPdfJump((prev) => ({ page, n: (prev?.n ?? 0) + 1 }));
   const [isIOS] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return (
@@ -130,7 +133,8 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
               </div>
             ) : (
               <iframe
-                src={pdfUrl}
+                key={pdfJump?.n ?? 0}
+                src={pdfJump ? `${pdfUrl}#page=${pdfJump.page}` : pdfUrl}
                 className="w-full h-full"
                 title={doc.originalFileName}
               />
@@ -169,7 +173,7 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
           <div className={`h-full overflow-hidden ${activeTab === "mindmap"     ? "" : "hidden"}`}><MindmapTab     documentId={id} /></div>
           <div className={`h-full overflow-y-auto ${activeTab === "quiz"        ? "" : "hidden"}`}><QuizTab        documentId={id} /></div>
           <div className={`h-full overflow-y-auto ${activeTab === "flashcards"  ? "" : "hidden"}`}><FlashcardsTab  documentId={id} /></div>
-          <div className={`h-full overflow-y-auto ${activeTab === "notes"       ? "" : "hidden"}`}><NotesTab       documentId={id} /></div>
+          <div className={`h-full overflow-hidden ${activeTab === "notes"       ? "" : "hidden"}`}><NotesTab       documentId={id} pageCount={doc.pageCount} onJumpToPage={doc.fileType === "PDF" && !isIOS ? jumpPdfTo : undefined} /></div>
           <div className={`h-full overflow-hidden ${activeTab === "tutor"       ? "" : "hidden"}`}><TutorTab       documentId={id} /></div>
         </div>
       </div>
