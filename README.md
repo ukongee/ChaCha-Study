@@ -38,15 +38,6 @@
 
 ## 아키텍처
 
-```
-브라우저 ──(X-AI-Api-Key, X-Device-Id)──▶ Next.js Route Handlers (Vercel)
-   │                                         │        │
-   │ 파일은 서버를 거치지 않고 직접 업로드          │        └──▶ 충남대 AI 게이트웨이 (LLM · 임베딩)
-   ▼                                         ▼
-Supabase Storage ◀──── 다운로드·파싱 ──── Supabase Postgres (documents, generated_contents,
-                                                   quiz_sets, document_chunks[pgvector], ...)
-```
-
 ### 업로드 · 추출 흐름
 1. `POST /api/documents/signed-url` — 서명된 업로드 URL 발급 (최대 50MB)
 2. 브라우저가 Supabase Storage에 **직접** 업로드 — Vercel 함수 요청 본문 한도(4.5MB)를 우회
