@@ -58,15 +58,11 @@ export interface QuizItem {
   explanation: string;
   sourcePage?: number | null;
 }
-export interface QuizResponse { quizzes: QuizItem[] }
-
 export interface FlashcardItem {
   front: string;
   back: string;
   sourcePage?: number | null;
 }
-export interface FlashcardResponse { flashcards: FlashcardItem[] }
-
 export type Difficulty = "EASY" | "MEDIUM" | "HARD";
 
 export interface MindmapNode {
@@ -79,23 +75,6 @@ export interface MindmapResponse {
   summary?: string;
   children: MindmapNode[];
 }
-
-export interface MemorizeSection {
-  title: string;
-  mustKnow: string[];
-  keywords: string[];
-  tip?: string;
-}
-export interface MemorizeResponse { sections: MemorizeSection[] }
-
-export interface ConceptItem {
-  term: string;
-  definition: string;
-  example?: string;
-  relatedTerms?: string[];
-  sourcePage?: number | null;
-}
-export interface ConceptsResponse { concepts: ConceptItem[] }
 
 export interface ChatMessage {
   id?: string;

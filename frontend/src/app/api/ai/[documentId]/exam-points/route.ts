@@ -1,11 +1,13 @@
 /**
  * Exam Points API — 시험 대비 포인트 분석
- * Model: claude-sonnet-4-6
+ * Model: SMART_MODEL (lib/ai/models.ts)
  * 입력 우선순위: 저장된 요약 → extracted_text
  * Caches result in generated_contents table.
  */
+import { readCache, writeCache, cachedResponse } from "@/lib/server/cache";
+import { authorizeDocument } from "@/lib/server/access";
 import { createServiceClient } from "@/lib/supabase/service";
-import { createAiClient, createCompletion, getApiKey, ApiKeyMissingError, handleAiError } from "@/lib/ai/client";
+import { createAiClient, createCompletion, requireApiKey, handleAiError } from "@/lib/ai/client";
 import { SMART_MODEL } from "@/lib/ai/models";
 import { getSummaryContext, NO_LATEX_RULE } from "@/lib/ai/context";
 
@@ -57,47 +59,28 @@ interface Params {
   params: Promise<{ documentId: string }>;
 }
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const { documentId } = await params;
-  const supabase = createServiceClient();
-  const { data, error } = await supabase
-    .from("generated_contents")
-    .select("content_json")
-    .eq("document_id", documentId)
-    .eq("content_type", "exam-points")
-    .maybeSingle();
-  if (error) console.error("[exam-points GET] DB error:", error.message);
-  if (!data) return new Response(null, { status: 404 });
-  try { return Response.json(JSON.parse(data.content_json)); }
-  catch { return new Response(null, { status: 404 }); }
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
+  return cachedResponse(documentId, "exam-points");
 }
 
 export async function POST(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
 
-  let apiKey: string;
-  try {
-    apiKey = getApiKey(req);
-  } catch (e) {
-    if (e instanceof ApiKeyMissingError) return new Response(e.message, { status: 400 });
-    throw e;
-  }
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   const supabase = createServiceClient();
   const body = await req.json().catch(() => ({}));
   const force: boolean = body.force ?? false;
 
   if (!force) {
-    const { data: cached } = await supabase
-      .from("generated_contents")
-      .select("content_json")
-      .eq("document_id", documentId)
-      .eq("content_type", "exam-points")
-      .maybeSingle();
-    if (cached) {
-      try { return Response.json(JSON.parse(cached.content_json)); }
-      catch { /* 재생성 */ }
-    }
+    const cached = await readCache(documentId, "exam-points");
+    if (cached) return Response.json(cached);
   }
 
   // 입력 우선순위: 요약 캐시 → page_texts_json → extracted_text
@@ -146,7 +129,7 @@ export async function POST(req: Request, { params }: Params) {
     return handleAiError(e);
   }
 
-  const raw = completion.choices[0].message.content ?? "{}";
+  const raw = completion.choices?.[0]?.message?.content ?? "{}";
   const jsonMatch = raw.match(/\{[\s\S]*\}/);
   const resultJson = jsonMatch ? jsonMatch[0] : raw;
 
@@ -155,17 +138,10 @@ export async function POST(req: Request, { params }: Params) {
     parsed = JSON.parse(resultJson);
   } catch {
     console.error("[exam-points] JSON parse failed, raw length:", raw.length);
-    return new Response("AI 응답 처리에 실패했습니다. 다시 시도해주세요.", { status: 500 });
+    return new Response("AI 응답 처리에 실패했습니다. 다시 시도해주세요.", { status: 502 });
   }
 
-  try {
-    await supabase.from("generated_contents").upsert(
-      { document_id: documentId, content_type: "exam-points", content_json: resultJson },
-      { onConflict: "document_id,content_type" }
-    );
-  } catch (e) {
-    console.error("[exam-points] DB save failed:", e);
-  }
+  await writeCache(documentId, "exam-points", resultJson);
 
   return Response.json(parsed);
 }

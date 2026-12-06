@@ -3,8 +3,9 @@
  * GET  → 세트 목록 반환
  * POST → 새 세트 생성 (AI 호출)
  */
+import { authorizeDocument } from "@/lib/server/access";
 import { createServiceClient } from "@/lib/supabase/service";
-import { createAiClient, createCompletion, getApiKey, ApiKeyMissingError, handleAiError } from "@/lib/ai/client";
+import { createAiClient, createCompletion, requireApiKey, parseToolArgs, handleAiError } from "@/lib/ai/client";
 import { SMART_MODEL } from "@/lib/ai/models";
 
 const MODEL = SMART_MODEL;
@@ -41,8 +42,10 @@ const generateQuizTool = {
   },
 };
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
   const supabase = createServiceClient();
   const { data } = await supabase
     .from("quiz_sets")
@@ -54,13 +57,11 @@ export async function GET(_req: Request, { params }: Params) {
 
 export async function POST(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
 
-  let apiKey: string;
-  try { apiKey = getApiKey(req); }
-  catch (e) {
-    if (e instanceof ApiKeyMissingError) return new Response(e.message, { status: 400 });
-    throw e;
-  }
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   const supabase = createServiceClient();
   const body = await req.json().catch(() => ({}));
@@ -104,17 +105,11 @@ export async function POST(req: Request, { params }: Params) {
     });
   } catch (e) { return handleAiError(e); }
 
-  const toolCall = completion.choices?.[0]?.message?.tool_calls?.[0];
-  if (!toolCall) return new Response("문제 생성에 실패했습니다. 다시 시도해주세요.", { status: 502 });
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let result: any;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    result = JSON.parse((toolCall as any).function.arguments);
-  } catch {
-    return new Response("AI 응답을 해석하지 못했습니다. 개수를 줄여 다시 시도해주세요.", { status: 502 });
-  }
+  const result = parseToolArgs<{ quizzes: unknown[] }>(completion, "quiz-sets", {
+    failed: "문제 생성에 실패했습니다. 다시 시도해주세요.",
+    tooLong: "문제가 너무 길어 잘렸습니다. 개수를 줄여 다시 시도해주세요.",
+  });
+  if (result instanceof Response) return result;
 
   const diffLabel = difficulty === "EASY" ? "쉬움" : difficulty === "HARD" ? "어려움" : "보통";
   const title = `퀴즈 ${count}문제 (${diffLabel})`;

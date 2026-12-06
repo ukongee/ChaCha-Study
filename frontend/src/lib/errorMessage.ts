@@ -13,7 +13,7 @@ export function errorMessage(e: unknown, fallback: string): string {
     if (typeof data === "string" && data.trim() && data.length < 300 && !data.trimStart().startsWith("<")) {
       return data;
     }
-    if (status === 400) return "AI API 키를 확인해주세요.";
+    if (status === 400 || status === 401) return "AI API 키를 확인해주세요.";
   }
   return fallback;
 }

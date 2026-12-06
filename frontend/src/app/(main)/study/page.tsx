@@ -43,7 +43,7 @@ export default function StudyListPage() {
     setUploadProgress(0);
 
     try {
-      const doc = await documentsApi.uploadDocument(file, setUploadProgress);
+      await documentsApi.uploadDocument(file, setUploadProgress);
       toast.success(`"${file.name}" 업로드 완료`);
       qc.invalidateQueries({ queryKey: ["documents"] });
 

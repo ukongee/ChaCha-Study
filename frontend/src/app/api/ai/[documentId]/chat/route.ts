@@ -9,8 +9,9 @@
  * 응답은 NDJSON 스트림: {"t":"delta","v":"..."} 반복 → {"t":"done","sources":[...]}
  * (중간 오류는 {"t":"error","v":"..."}). 다 쓸 때까지 기다리면 10초 넘게 빈 화면이라 흘려보낸다.
  */
+import { authorizeDocument } from "@/lib/server/access";
 import { createServiceClient } from "@/lib/supabase/service";
-import { createAiClient, createCompletionStream, getApiKey, ApiKeyMissingError, handleAiError } from "@/lib/ai/client";
+import { createAiClient, createCompletionStream, requireApiKey, handleAiError } from "@/lib/ai/client";
 import { TUTOR_MODEL } from "@/lib/ai/models";
 import { NO_LATEX_RULE } from "@/lib/ai/context";
 import { buildTutorContext } from "@/lib/ai/tutorContext";
@@ -66,14 +67,11 @@ function retrievalQuery(question: string, history: { role: string; content: stri
 
 export async function POST(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
 
-  let apiKey: string;
-  try {
-    apiKey = getApiKey(req);
-  } catch (e) {
-    if (e instanceof ApiKeyMissingError) return new Response(e.message, { status: 400 });
-    throw e;
-  }
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   const supabase = createServiceClient();
   const body = await req.json().catch(() => ({}));
@@ -208,8 +206,10 @@ ${ctx.contextText}`,
   });
 }
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
   const supabase = createServiceClient();
 
   const { data } = await supabase
@@ -222,8 +222,10 @@ export async function GET(_req: Request, { params }: Params) {
   return Response.json(data ?? []);
 }
 
-export async function DELETE(_req: Request, { params }: Params) {
+export async function DELETE(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
   const supabase = createServiceClient();
 
   await supabase.from("chat_messages").delete().eq("document_id", documentId);

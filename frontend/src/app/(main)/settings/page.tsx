@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Eye, EyeOff, Check, Trash2, ExternalLink, ChevronDown, ChevronUp, Shield, LogIn, KeyRound, Copy, ListChecks, Loader2 } from "lucide-react";
 import { useApiKey } from "@/hooks/useApiKey";
-import { identifyUser, clearUserId } from "@/hooks/useUserId";
+import { identifyUser, clearSessionToken } from "@/hooks/useUserId";
 import { toast } from "sonner";
 import Image from "next/image";
 
@@ -81,7 +81,7 @@ export default function SettingsPage() {
   function handleClear() {
     if (!confirm("API 키를 삭제하시겠습니까?")) return;
     clearApiKey();
-    clearUserId();
+    clearSessionToken();
     toast.success("API 키가 삭제되었습니다.");
   }
 

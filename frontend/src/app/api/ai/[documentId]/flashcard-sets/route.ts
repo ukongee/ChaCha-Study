@@ -3,8 +3,9 @@
  * GET  → 세트 목록 반환
  * POST → 새 세트 생성 (AI 호출)
  */
+import { authorizeDocument } from "@/lib/server/access";
 import { createServiceClient } from "@/lib/supabase/service";
-import { createAiClient, createCompletion, getApiKey, ApiKeyMissingError, handleAiError } from "@/lib/ai/client";
+import { createAiClient, createCompletion, requireApiKey, parseToolArgs, handleAiError } from "@/lib/ai/client";
 import { FAST_MODEL } from "@/lib/ai/models";
 
 const MODEL = FAST_MODEL;
@@ -38,8 +39,10 @@ const generateFlashcardTool = {
   },
 };
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
   const supabase = createServiceClient();
   const { data } = await supabase
     .from("flashcard_sets")
@@ -51,13 +54,11 @@ export async function GET(_req: Request, { params }: Params) {
 
 export async function POST(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
 
-  let apiKey: string;
-  try { apiKey = getApiKey(req); }
-  catch (e) {
-    if (e instanceof ApiKeyMissingError) return new Response(e.message, { status: 400 });
-    throw e;
-  }
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   const supabase = createServiceClient();
   const body = await req.json().catch(() => ({}));
@@ -108,17 +109,11 @@ export async function POST(req: Request, { params }: Params) {
     });
   } catch (e) { return handleAiError(e); }
 
-  const toolCall = completion.choices?.[0]?.message?.tool_calls?.[0];
-  if (!toolCall) return new Response("문제 생성에 실패했습니다. 다시 시도해주세요.", { status: 502 });
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let result: any;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    result = JSON.parse((toolCall as any).function.arguments);
-  } catch {
-    return new Response("AI 응답을 해석하지 못했습니다. 개수를 줄여 다시 시도해주세요.", { status: 502 });
-  }
+  const result = parseToolArgs<{ flashcards: unknown[] }>(completion, "flashcard-sets", {
+    failed: "플래시카드 생성에 실패했습니다. 다시 시도해주세요.",
+    tooLong: "카드가 너무 많아 잘렸습니다. 페이지 범위를 줄여 다시 시도해주세요.",
+  });
+  if (result instanceof Response) return result;
 
   const title = pageFrom && pageTo
     ? `플래시카드 (${pageFrom}-${pageTo}페이지)`

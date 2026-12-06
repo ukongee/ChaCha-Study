@@ -11,12 +11,13 @@
  *   - If sessionToken is provided and valid → new key linked to same user_id
  *   - Otherwise → resolveUser() handles it (may find via legacy fallback)
  */
+import { requireApiKey } from "@/lib/ai/client";
 import { createServiceClient } from "@/lib/supabase/service";
 import { resolveUser, hashApiKey, readDeviceId } from "@/lib/resolveUser";
 
 export async function POST(req: Request) {
-  const apiKey = req.headers.get("x-ai-api-key");
-  if (!apiKey) return new Response("API 키가 필요합니다.", { status: 401 });
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   const body = await req.json().catch(() => ({}));
   const sessionToken: string | null = body.sessionToken ?? null;

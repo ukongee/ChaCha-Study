@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import Image from "next/image";
 import { useApiKey } from "@/hooks/useApiKey";
-import { identifyUser, getSessionToken } from "@/hooks/useUserId";
+import { identifyUser } from "@/hooks/useUserId";
 import {
   FileText,
   BrainCircuit,

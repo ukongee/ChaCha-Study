@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { isAxiosError } from "axios";
 import { toast } from "sonner";
 import apiClient from "@/lib/api/client";

@@ -1,11 +1,14 @@
+import { authorizeDocument } from "@/lib/server/access";
 import { createServiceClient } from "@/lib/supabase/service";
 
 interface Params {
   params: Promise<{ id: string }>;
 }
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const { id } = await params;
+  const access = await authorizeDocument(req, id);
+  if (access instanceof Response) return access;
   const supabase = createServiceClient();
 
   const { data: doc } = await supabase

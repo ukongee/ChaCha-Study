@@ -2,12 +2,15 @@
  * Quiz Set Detail — 특정 퀴즈 세트 조회
  * GET /api/ai/quiz-sets/[setId]
  */
+import { authorizeSet } from "@/lib/server/access";
 import { createServiceClient } from "@/lib/supabase/service";
 
 interface Params { params: Promise<{ setId: string }> }
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const { setId } = await params;
+  const access = await authorizeSet(req, "quiz_sets", setId);
+  if (access instanceof Response) return access;
   const supabase = createServiceClient();
 
   const { data } = await supabase

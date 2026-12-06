@@ -7,17 +7,12 @@
  *
  * 키는 헤더로만 받는다 (쿼리스트링에 담으면 서버 로그에 남는다).
  */
-import { getApiKey, ApiKeyMissingError, getGatewayBaseUrl } from "@/lib/ai/client";
+import { requireApiKey, getGatewayBaseUrl } from "@/lib/ai/client";
 import { SMART_MODEL, FAST_MODEL, VISION_MODEL, FALLBACK_MODELS } from "@/lib/ai/models";
 
 export async function GET(req: Request) {
-  let apiKey: string;
-  try {
-    apiKey = getApiKey(req);
-  } catch (e) {
-    if (e instanceof ApiKeyMissingError) return new Response(e.message, { status: 400 });
-    throw e;
-  }
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   let upstream: Response;
   try {

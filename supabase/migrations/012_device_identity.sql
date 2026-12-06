@@ -1,5 +1,5 @@
 -- ============================================================
--- 009_device_identity.sql
+-- 012_device_identity.sql
 -- Make device_id the primary identity anchor.
 --
 -- Problem: identity was resolved from the API key hash, so when a
@@ -20,3 +20,11 @@ CREATE TABLE IF NOT EXISTS user_devices (
 );
 
 CREATE INDEX IF NOT EXISTS user_devices_user_id_idx ON user_devices(user_id);
+
+-- 다른 테이블과 같이 브라우저(anon 키) 직접 접근을 막는다. 서버는 service role이라 RLS를 우회한다.
+-- (RLS가 꺼져 있으면 anon 키로 기기↔사용자 매핑을 읽고, 내 기기를 남의 user_id에 묶을 수 있다)
+ALTER TABLE user_devices ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "no direct client access" ON user_devices;
+CREATE POLICY "no direct client access" ON user_devices FOR ALL USING (false);
+
+NOTIFY pgrst, 'reload schema';

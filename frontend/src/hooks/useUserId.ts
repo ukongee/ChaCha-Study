@@ -64,9 +64,3 @@ export async function identifyUser(apiKey: string): Promise<void> {
     // Non-fatal — document access still works via api_key_hash fallback
   }
 }
-
-// Legacy compat: getStoredUserId is no longer used but kept to avoid import errors
-// during the transition. Remove once all callers are updated.
-export function getStoredUserId(): string | null { return null; }
-export function saveUserId(_id: string): void {}
-export function clearUserId(): void { clearSessionToken(); }

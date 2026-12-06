@@ -1,3 +1,4 @@
+import { requireApiKey } from "@/lib/ai/client";
 import { createServiceClient } from "@/lib/supabase/service";
 import { resolveUser } from "@/lib/resolveUser";
 
@@ -12,8 +13,8 @@ function getFileType(filename: string, mime: string): "PDF" | "PPT" | "PPTX" | n
 }
 
 export async function POST(req: Request) {
-  const apiKey = req.headers.get("x-ai-api-key");
-  if (!apiKey) return new Response("API 키가 필요합니다.", { status: 401 });
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   const ctx = await resolveUser(req);
   if (!ctx) return new Response("먼저 설정에서 API 키를 저장해주세요.", { status: 401 });
@@ -30,8 +31,8 @@ export async function POST(req: Request) {
   if (!fileType) return new Response("PDF, PPT, PPTX 파일만 업로드 가능합니다.", { status: 400 });
 
   const docId = crypto.randomUUID();
-  const ext = filename.split(".").pop() ?? "bin";
-  const storagePath = `${docId}/original.${ext}`;
+  // 확장자는 판별된 파일 형식에서 정한다 (파일명 확장자가 없거나 이상해도 process의 경로 검증을 통과하도록)
+  const storagePath = `${docId}/original.${fileType.toLowerCase()}`;
 
   const supabase = createServiceClient();
   const { data, error } = await supabase.storage

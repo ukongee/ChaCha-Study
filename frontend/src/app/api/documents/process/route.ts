@@ -1,3 +1,4 @@
+import { requireApiKey } from "@/lib/ai/client";
 import { createServiceClient } from "@/lib/supabase/service";
 import { resolveUser } from "@/lib/resolveUser";
 import { parsePdf } from "@/lib/parser/pdf";
@@ -5,9 +6,12 @@ import { parsePptx, parsePpt } from "@/lib/parser/pptx";
 
 export const maxDuration = 300;
 
+/** signed-url 라우트가 만드는 경로: {uuid}/original.{ext} */
+const UPLOAD_PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/original\.(pdf|ppt|pptx)$/i;
+
 export async function POST(req: Request) {
-  const apiKey = req.headers.get("x-ai-api-key");
-  if (!apiKey) return new Response("API 키가 필요합니다.", { status: 401 });
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   const ctx = await resolveUser(req);
   if (!ctx) return new Response("먼저 설정에서 API 키를 저장해주세요.", { status: 401 });
@@ -25,6 +29,15 @@ export async function POST(req: Request) {
 
   const { path: storagePath, documentId, filename, fileType, fileSize } = body;
   const supabase = createServiceClient();
+
+  // path·documentId는 클라이언트가 보내므로 그대로 믿지 않는다.
+  // signed-url이 발급한 형태({documentId}/original.{ext})여야 하고, 아직 등록되지 않은 문서여야 한다.
+  // (안 그러면 남의 문서 경로로 그 파일을 가져가거나, 실패 정리 단계에서 남의 파일을 지울 수 있다)
+  if (!UPLOAD_PATH.test(storagePath) || storagePath.split("/")[0] !== documentId) {
+    return new Response("잘못된 업로드 경로입니다.", { status: 400 });
+  }
+  const { data: existing } = await supabase.from("documents").select("id").eq("id", documentId).maybeSingle();
+  if (existing) return new Response("이미 처리된 문서입니다.", { status: 409 });
 
   const { data: fileBlob, error: dlError } = await supabase.storage
     .from("documents")

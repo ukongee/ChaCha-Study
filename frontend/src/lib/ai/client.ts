@@ -21,79 +21,77 @@ export function createAiClient(apiKey: string): OpenAI {
   });
 }
 
-/** Request에서 X-AI-Api-Key 헤더 추출 */
-export function getApiKey(request: Request): string {
-  const key = request.headers.get("X-AI-Api-Key") ?? "";
-  if (!key) throw new ApiKeyMissingError();
+/**
+ * 요청 헤더의 사용자 API 키. 없으면 그대로 돌려줄 401 응답을 반환한다.
+ *   const apiKey = requireApiKey(req);
+ *   if (apiKey instanceof Response) return apiKey;
+ */
+export function requireApiKey(req: Request): string | Response {
+  const key = req.headers.get("x-ai-api-key")?.trim();
+  if (!key) return new Response("설정에서 CNU AI API 키를 먼저 입력해주세요.", { status: 401 });
   return key;
 }
 
-export class ApiKeyMissingError extends Error {
-  constructor() {
-    super("X-AI-Api-Key 헤더가 필요합니다.");
-    this.name = "ApiKeyMissingError";
+/**
+ * 게이트웨이는 제공하지 않는 모델에 본문 없는 404를 반환한다. 그 경우에만
+ * FALLBACK_MODELS 순서대로 재시도한다. 404 외의 오류(401/403/413/429/5xx)는
+ * 재시도해도 결과가 같으므로 즉시 호출자에게 전달한다.
+ * 스트리밍도 404는 첫 응답 전에 나므로 같은 방식이 통한다.
+ */
+async function withModelFallback<T>(preferred: string, call: (model: string) => Promise<T>): Promise<T> {
+  const candidates = [...new Set([preferred, ...FALLBACK_MODELS].filter(Boolean))];
+  let lastError: unknown;
+  for (const model of candidates) {
+    try {
+      return await call(model);
+    } catch (e) {
+      lastError = e;
+      if (e instanceof OpenAI.APIError && e.status === 404) {
+        console.warn(`[ai] 모델 "${model}" 이(가) 게이트웨이에 없음 (404) — 다음 후보로 재시도`);
+        continue;
+      }
+      throw e;
+    }
   }
+  throw lastError;
 }
 
 type CompletionParams = OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming;
+type StreamParams = Omit<OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming, "stream">;
 
-/**
- * chat.completions.create 래퍼.
- *
- * 게이트웨이는 제공하지 않는 모델에 대해 본문 없는 404를 반환한다. 그 경우에만
- * FALLBACK_MODELS 순서대로 재시도한다. 404 외의 오류(401/403/413/429/5xx)는
- * 재시도해도 결과가 같으므로 즉시 호출자에게 전달한다.
- */
-export async function createCompletion(
-  ai: OpenAI,
-  params: CompletionParams
-): Promise<OpenAI.Chat.Completions.ChatCompletion> {
-  const candidates: string[] = [];
-  for (const m of [params.model, ...FALLBACK_MODELS]) {
-    if (m && !candidates.includes(m)) candidates.push(m);
-  }
+export function createCompletion(ai: OpenAI, params: CompletionParams) {
+  return withModelFallback(params.model, (model) => ai.chat.completions.create({ ...params, model }));
+}
 
-  let lastError: unknown;
-  for (const model of candidates) {
-    try {
-      return await ai.chat.completions.create({ ...params, model });
-    } catch (e) {
-      lastError = e;
-      if (e instanceof OpenAI.APIError && e.status === 404) {
-        console.warn(`[ai] 모델 "${model}" 이(가) 게이트웨이에 없음 (404) — 다음 후보로 재시도`);
-        continue;
-      }
-      throw e;
-    }
-  }
-  throw lastError;
+export function createCompletionStream(ai: OpenAI, params: StreamParams) {
+  return withModelFallback(params.model, (model) => ai.chat.completions.create({ ...params, model, stream: true }));
 }
 
 /**
- * 스트리밍 버전. 404(모델 없음)는 첫 응답 전에 나므로 같은 방식으로 대체 모델을 시도할 수 있다.
+ * Function calling 결과(첫 tool call의 arguments)를 파싱한다.
+ * 실패하면 사용자에게 보여줄 502 응답을 반환한다 — 출력 한도에 걸린 경우는 따로 안내.
  */
-export async function createCompletionStream(
-  ai: OpenAI,
-  params: Omit<OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming, "stream">
-) {
-  const candidates: string[] = [];
-  for (const m of [params.model, ...FALLBACK_MODELS]) {
-    if (m && !candidates.includes(m)) candidates.push(m);
+export function parseToolArgs<T>(
+  completion: OpenAI.Chat.Completions.ChatCompletion,
+  label: string,
+  messages: { failed: string; tooLong?: string } = { failed: "AI 응답을 해석하지 못했습니다. 다시 시도해주세요." }
+): T | Response {
+  const choice = completion.choices?.[0];
+  const call = choice?.message?.tool_calls?.[0];
+  const args = call && call.type === "function" ? call.function.arguments : undefined;
+  const fail = () => {
+    console.error(`[${label}] tool call 파싱 실패. finish_reason=${choice?.finish_reason}`);
+    const tooLong = choice?.finish_reason === "length";
+    return new Response(tooLong ? (messages.tooLong ?? "응답이 너무 길어 잘렸습니다. 범위를 줄여 다시 시도해주세요.") : messages.failed, {
+      status: 502,
+    });
+  };
+  if (!args) return fail();
+  try {
+    return JSON.parse(args) as T;
+  } catch {
+    return fail();
   }
-  let lastError: unknown;
-  for (const model of candidates) {
-    try {
-      return await ai.chat.completions.create({ ...params, model, stream: true });
-    } catch (e) {
-      lastError = e;
-      if (e instanceof OpenAI.APIError && e.status === 404) {
-        console.warn(`[ai] 모델 "${model}" 이(가) 게이트웨이에 없음 (404) — 다음 후보로 재시도`);
-        continue;
-      }
-      throw e;
-    }
-  }
-  throw lastError;
 }
 
 /** 게이트웨이가 돌려준 오류 본문에서 사람이 읽을 메시지를 뽑아낸다 */

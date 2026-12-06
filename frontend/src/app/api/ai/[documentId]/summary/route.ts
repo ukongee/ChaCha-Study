@@ -6,8 +6,10 @@
  *
  * 이미지 기반 PDF (추출 텍스트 < 1000자) → Vision fallback 자동 적용
  */
+import { readCache, writeCache, cachedResponse } from "@/lib/server/cache";
+import { authorizeDocument } from "@/lib/server/access";
 import { createServiceClient } from "@/lib/supabase/service";
-import { createAiClient, createCompletion, getApiKey, ApiKeyMissingError, handleAiError } from "@/lib/ai/client";
+import { createAiClient, createCompletion, requireApiKey, handleAiError } from "@/lib/ai/client";
 import { SMART_MODEL, VISION_MODEL } from "@/lib/ai/models";
 import { NO_LATEX_RULE } from "@/lib/ai/context";
 import { pdfPageToJpeg } from "@/lib/pdf-renderer";
@@ -97,30 +99,20 @@ interface Params {
   params: Promise<{ documentId: string }>;
 }
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const { documentId } = await params;
-  const supabase = createServiceClient();
-  const { data } = await supabase
-    .from("generated_contents")
-    .select("content_json")
-    .eq("document_id", documentId)
-    .eq("content_type", "summary")
-    .maybeSingle();
-  if (!data) return new Response(null, { status: 404 });
-  try { return Response.json(JSON.parse(data.content_json)); }
-  catch { return new Response(null, { status: 404 }); }
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
+  return cachedResponse(documentId, "summary");
 }
 
 export async function POST(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
 
-  let apiKey: string;
-  try {
-    apiKey = getApiKey(req);
-  } catch (e) {
-    if (e instanceof ApiKeyMissingError) return new Response(e.message, { status: 400 });
-    throw e;
-  }
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   const supabase = createServiceClient();
   const body = await req.json().catch(() => ({}));
@@ -145,18 +137,8 @@ export async function POST(req: Request, { params }: Params) {
     pageTexts.every((t) => !t?.trim() || t.trim().length < 150);
 
   // 기존 저장 데이터 로드
-  const { data: cached } = await supabase
-    .from("generated_contents")
-    .select("content_json")
-    .eq("document_id", documentId)
-    .eq("content_type", "summary")
-    .maybeSingle();
-
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let existing: any = null;
-  if (cached && !force) {
-    try { existing = JSON.parse(cached.content_json); } catch { /* 재생성 */ }
-  }
+  const existing: any = force ? null : await readCache(documentId, "summary");
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const existingPages: any[] = existing?.pages ?? [];
@@ -232,8 +214,8 @@ export async function POST(req: Request, { params }: Params) {
   }
 
   return await mergeAndSave({
-    supabase, documentId,
-    raw: completion.choices[0].message.content ?? "{}",
+    documentId,
+    raw: completion.choices?.[0]?.message?.content ?? "{}",
     existingPages, existing, isFirstChunk, force, totalPages, endPage,
   });
 }
@@ -337,10 +319,7 @@ async function processWithVision({
     complete: endPage >= totalPages,
   };
 
-  await supabase.from("generated_contents").upsert(
-    { document_id: documentId, content_type: "summary", content_json: JSON.stringify(merged) },
-    { onConflict: "document_id,content_type" }
-  );
+  await writeCache(documentId, "summary", merged);
 
   return Response.json(merged);
 }
@@ -348,11 +327,10 @@ async function processWithVision({
 // ── 공통: 파싱 후 병합 저장 ───────────────────────────────────────────────
 
 async function mergeAndSave({
-  supabase, documentId, raw,
+  documentId, raw,
   existingPages, existing, isFirstChunk, force, totalPages, endPage,
 }: {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any; documentId: string; raw: string;
+  documentId: string; raw: string;
   existingPages: unknown[]; existing: unknown;
   isFirstChunk: boolean; force: boolean; totalPages: number; endPage: number;
 }) {
@@ -365,7 +343,7 @@ async function mergeAndSave({
     chunkData = JSON.parse(chunkJson);
   } catch {
     console.error("[summary] JSON parse failed, raw length:", raw.length);
-    return new Response("AI 응답 처리에 실패했습니다. 다시 시도해주세요.", { status: 500 });
+    return new Response("AI 응답 처리에 실패했습니다. 다시 시도해주세요.", { status: 502 });
   }
 
   const newPages: unknown[] = chunkData.pages ?? [];
@@ -379,11 +357,7 @@ async function mergeAndSave({
     complete: endPage >= totalPages,
   };
 
-  const { error } = await supabase.from("generated_contents").upsert(
-    { document_id: documentId, content_type: "summary", content_json: JSON.stringify(merged) },
-    { onConflict: "document_id,content_type" }
-  );
-  if (error) console.error("[summary] upsert error:", error.message);
+  await writeCache(documentId, "summary", merged);
 
   return Response.json(merged);
 }

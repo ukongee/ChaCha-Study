@@ -1,10 +1,12 @@
 /**
  * Mindmap generation — function calling으로 JSON 구조 보장.
- * Model: claude-sonnet-4-6
+ * Model: SMART_MODEL (lib/ai/models.ts)
  * Caches result in generated_contents table.
  */
+import { readCache, writeCache, cachedResponse } from "@/lib/server/cache";
+import { authorizeDocument } from "@/lib/server/access";
 import { createServiceClient } from "@/lib/supabase/service";
-import { createAiClient, createCompletion, getApiKey, ApiKeyMissingError, handleAiError } from "@/lib/ai/client";
+import { createAiClient, createCompletion, requireApiKey, parseToolArgs, handleAiError } from "@/lib/ai/client";
 import { SMART_MODEL } from "@/lib/ai/models";
 
 const MODEL = SMART_MODEL;
@@ -120,31 +122,20 @@ ${focus}
 ${material}`;
 }
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   const { documentId } = await params;
-  const supabase = createServiceClient();
-  const { data, error } = await supabase
-    .from("generated_contents")
-    .select("content_json")
-    .eq("document_id", documentId)
-    .eq("content_type", "mindmap")
-    .maybeSingle();
-  if (error) console.error("[mindmap GET] DB error:", error.message);
-  if (!data) return new Response(null, { status: 404 });
-  try { return Response.json(JSON.parse(data.content_json)); }
-  catch { return new Response(null, { status: 404 }); }
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
+  return cachedResponse(documentId, "mindmap");
 }
 
 export async function POST(req: Request, { params }: Params) {
   const { documentId } = await params;
+  const access = await authorizeDocument(req, documentId);
+  if (access instanceof Response) return access;
 
-  let apiKey: string;
-  try {
-    apiKey = getApiKey(req);
-  } catch (e) {
-    if (e instanceof ApiKeyMissingError) return new Response(e.message, { status: 400 });
-    throw e;
-  }
+  const apiKey = requireApiKey(req);
+  if (apiKey instanceof Response) return apiKey;
 
   const supabase = createServiceClient();
   const body = await req.json().catch(() => ({}));
@@ -166,16 +157,8 @@ export async function POST(req: Request, { params }: Params) {
   if (!doc) return new Response("Not found", { status: 404 });
 
   if (!force) {
-    const { data: cached } = await supabase
-      .from("generated_contents")
-      .select("content_json")
-      .eq("document_id", documentId)
-      .eq("content_type", "mindmap")
-      .maybeSingle();
-    if (cached) {
-      try { return Response.json(JSON.parse(cached.content_json)); }
-      catch { /* 재생성 */ }
-    }
+    const cached = await readCache(documentId, "mindmap");
+    if (cached) return Response.json(cached);
   }
 
   const ai = createAiClient(apiKey);
@@ -199,40 +182,16 @@ export async function POST(req: Request, { params }: Params) {
     return handleAiError(e);
   }
 
-  const choice = completion.choices?.[0];
-  const toolCall = choice?.message?.tool_calls?.[0];
-  if (!toolCall) {
-    console.error("[mindmap] no tool call. finish_reason:", choice?.finish_reason);
-    return new Response("마인드맵 생성에 실패했습니다. 다시 시도해주세요.", { status: 502 });
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let result: any;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    result = JSON.parse((toolCall as any).function.arguments);
-  } catch {
-    console.error("[mindmap] JSON parse failed. finish_reason:", choice?.finish_reason);
-    return new Response(
-      choice?.finish_reason === "length"
-        ? "강의자료가 많아 마인드맵이 너무 길어졌습니다. 다시 생성해주세요."
-        : "마인드맵 응답을 해석하지 못했습니다. 다시 시도해주세요.",
-      { status: 502 }
-    );
-  }
-  if (!result?.title || !Array.isArray(result.children) || result.children.length === 0) {
+  const result = parseToolArgs<{ title?: string; children?: unknown[] }>(completion, "mindmap", {
+    failed: "마인드맵 생성에 실패했습니다. 다시 시도해주세요.",
+    tooLong: "강의자료가 많아 마인드맵이 너무 길어졌습니다. '간단하게'로 다시 생성해주세요.",
+  });
+  if (result instanceof Response) return result;
+  if (!result.title || !Array.isArray(result.children) || result.children.length === 0) {
     return new Response("마인드맵 구조가 비어 있습니다. 다시 시도해주세요.", { status: 502 });
   }
 
-  // DB 저장 실패해도 AI 결과는 반드시 반환
-  try {
-    await supabase.from("generated_contents").upsert(
-      { document_id: documentId, content_type: "mindmap", content_json: JSON.stringify({ ...result, options }) },
-      { onConflict: "document_id,content_type" }
-    );
-  } catch (e) {
-    console.error("[mindmap] DB save failed:", e);
-  }
+  await writeCache(documentId, "mindmap", { ...result, options });
 
   return Response.json({ ...result, options });
 }
