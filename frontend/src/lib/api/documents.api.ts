@@ -13,6 +13,26 @@ function mapDoc(d: Record<string, unknown>): Document {
   };
 }
 
+/** 서명된 URL로 Storage에 직접 PUT. onProgress는 0~1. */
+function putToStorage(signedUrl: string, file: File, onProgress?: (fraction: number) => void): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", signedUrl);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    if (onProgress) {
+      xhr.upload.addEventListener("progress", (e) => {
+        if (e.lengthComputable) onProgress(e.loaded / e.total);
+      });
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(new Error(`스토리지 업로드 실패: ${xhr.status} ${xhr.responseText}`));
+    };
+    xhr.onerror = () => reject(new Error("스토리지 업로드 중 네트워크 오류가 발생했습니다."));
+    xhr.send(file);
+  });
+}
+
 export const documentsApi = {
   getDocuments: async (): Promise<Document[]> => {
     const res = await apiClient.get<Record<string, unknown>[]>("/api/documents");
@@ -44,22 +64,7 @@ export const documentsApi = {
 
     // Step 2: Upload file directly to Supabase Storage (no Vercel serverless in the path)
     // Progress mapped to 5-80% so the parsing phase has room to animate.
-    await new Promise<void>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("PUT", signedUrl);
-      xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
-      if (onProgress) {
-        xhr.upload.addEventListener("progress", (e) => {
-          if (e.lengthComputable) onProgress(5 + Math.round((e.loaded / e.total) * 75));
-        });
-      }
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) resolve();
-        else reject(new Error(`스토리지 업로드 실패: ${xhr.status} ${xhr.responseText}`));
-      };
-      xhr.onerror = () => reject(new Error("스토리지 업로드 중 네트워크 오류가 발생했습니다."));
-      xhr.send(file);
-    });
+    await putToStorage(signedUrl, file, (f) => onProgress?.(5 + Math.round(f * 75)));
 
     // Step 3: Parse text + save to DB (can take 10-30s for large files).
     // Slowly tick 80→98% so the bar visibly moves during parsing.
@@ -93,6 +98,19 @@ export const documentsApi = {
 
   saveNotes: async (id: string, content: string): Promise<void> => {
     await apiClient.put(`/api/documents/${id}/notes`, { content });
+  },
+
+  /**
+   * 보존 기간이 지나 원본이 지워진 PDF 문서에 원본만 다시 붙인다.
+   * 학습 결과는 그대로 유지된다. 페이지 수가 다르면 서버가 거절한다(422).
+   */
+  reattachFile: async (id: string, file: File, onProgress?: (pct: number) => void): Promise<void> => {
+    const { data } = await apiClient.post<{ signedUrl: string }>(`/api/documents/${id}/reattach`, {
+      fileSize: file.size,
+    });
+    await putToStorage(data.signedUrl, file, (f) => onProgress?.(Math.round(f * 90)));
+    await apiClient.put(`/api/documents/${id}/reattach`, null, { timeout: 120000 });
+    onProgress?.(100);
   },
 
   /** Returns a signed Supabase Storage URL for the PDF file via server */

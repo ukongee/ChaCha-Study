@@ -23,7 +23,8 @@ async function cleanup() {
     .from("documents")
     .select("id, file_path")
     .not("file_path", "is", null)
-    .lt("created_at", cutoff)
+    // 문서 생성일이 아니라 원본이 올라간 때 기준 — 원본을 다시 올린 문서가 바로 지워지지 않게 (migration 013)
+    .lt("file_uploaded_at", cutoff)
     .limit(BATCH_SIZE);
 
   if (queryError) {

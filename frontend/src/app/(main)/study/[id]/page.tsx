@@ -1,8 +1,9 @@
 "use client";
 
-import { use, useState, useEffect, useRef } from "react";
+import { use, useState, useEffect, useRef, useCallback } from "react";
+import { isAxiosError } from "axios";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Loader2, FileText } from "lucide-react";
+import { ArrowLeft, Loader2, FileText, Upload } from "lucide-react";
 import Link from "next/link";
 import { documentsApi } from "@/lib/api/documents.api";
 
@@ -38,6 +39,11 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
   const [activeTab, setActiveTab] = useState<TabKey>("summary");
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [pdfFetchError, setPdfFetchError] = useState(false);
+  // 보존 기간이 지나 원본이 지워진 문서(file-url 410) → "원본 다시 올리기"
+  const [pdfExpired, setPdfExpired] = useState(false);
+  const [reattachPct, setReattachPct] = useState<number | null>(null);
+  const [reattachError, setReattachError] = useState<string | null>(null);
+  const reattachInputRef = useRef<HTMLInputElement>(null);
   // 메모 탭에서 고른 페이지로 PDF 뷰어 이동 (#page=N). key로 다시 마운트해 확실히 이동시킨다.
   const [pdfJump, setPdfJump] = useState<{ page: number; n: number } | null>(null);
   const jumpPdfTo = (page: number) => setPdfJump((prev) => ({ page, n: (prev?.n ?? 0) + 1 }));
@@ -104,13 +110,40 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
 
   const pdfLoading = doc?.fileType === "PDF" && pdfUrl === null && !pdfFetchError;
 
+  const loadPdfUrl = useCallback(() => {
+    documentsApi.getFileUrl(id)
+      .then((url) => {
+        setPdfUrl(url);
+        setPdfExpired(false);
+        setPdfFetchError(false);
+      })
+      .catch((err) => {
+        if (isAxiosError(err) && err.response?.status === 410) setPdfExpired(true);
+        setPdfFetchError(true);
+      });
+  }, [id]);
+
   useEffect(() => {
-    if (doc?.fileType === "PDF") {
-      documentsApi.getFileUrl(id)
-        .then((url) => setPdfUrl(url))
-        .catch(() => setPdfFetchError(true));
+    if (doc?.fileType === "PDF") loadPdfUrl();
+  }, [doc, loadPdfUrl]);
+
+  const handleReattach = async (file: File) => {
+    setReattachError(null);
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setReattachError("PDF 파일을 골라주세요.");
+      return;
     }
-  }, [doc, id]);
+    setReattachPct(0);
+    try {
+      await documentsApi.reattachFile(id, file, setReattachPct);
+      loadPdfUrl();
+    } catch (err) {
+      const msg = isAxiosError(err) && typeof err.response?.data === "string" ? err.response.data : null;
+      setReattachError(msg || "원본을 올리지 못했습니다. 다시 시도해주세요.");
+    } finally {
+      setReattachPct(null);
+    }
+  };
 
   if (isLoading) {
     return (
@@ -200,6 +233,47 @@ export default function StudyWorkspacePage({ params }: { params: Promise<{ id: s
                 title={doc.originalFileName}
               />
             )
+          ) : pdfExpired ? (
+            <div className="flex flex-col items-center justify-center h-full gap-4 px-6 text-center">
+              <img src="/chacha.webp" alt="차차" className="w-16 h-16 object-contain opacity-40" />
+              <div className="space-y-1">
+                <p className="text-[#5B6887] text-base font-semibold">원본 PDF가 보존 기간이 지나 삭제됐어요</p>
+                <p className="text-[#8B96B0] text-sm">
+                  같은 파일을 다시 올리면 미리보기가 돌아와요. 요약·퀴즈·메모는 그대로 유지돼요.
+                </p>
+              </div>
+              <input
+                ref={reattachInputRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) handleReattach(f);
+                }}
+              />
+              <button
+                type="button"
+                disabled={reattachPct !== null}
+                onClick={() => reattachInputRef.current?.click()}
+                className="flex items-center gap-2 px-5 py-3 rounded-xl bg-[#1A3FAA] text-white text-base font-semibold hover:bg-[#2B52CC] transition shadow-md shadow-blue-200 disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {reattachPct !== null ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    올리는 중… {reattachPct}%
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-4 h-4" />
+                    원본 PDF 다시 올리기
+                  </>
+                )}
+              </button>
+              <p className="text-[#8B96B0] text-xs">{doc.originalFileName} · {doc.pageCount}페이지</p>
+              {reattachError && <p className="text-sm text-red-500">{reattachError}</p>}
+            </div>
           ) : (
             <div className="flex items-center justify-center h-full text-[#8B96B0] text-base">
               PDF를 불러올 수 없습니다.

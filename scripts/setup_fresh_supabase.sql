@@ -658,4 +658,13 @@ ALTER TABLE user_devices ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "no direct client access" ON user_devices;
 CREATE POLICY "no direct client access" ON user_devices FOR ALL USING (false);
 
+-- ============================================================
+-- 013_file_uploaded_at.sql
+-- ============================================================
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_uploaded_at timestamptz DEFAULT now();
+DROP INDEX IF EXISTS documents_retention_idx;
+CREATE INDEX IF NOT EXISTS documents_retention_idx
+  ON documents (file_uploaded_at)
+  WHERE file_path IS NOT NULL;
+
 NOTIFY pgrst, 'reload schema';

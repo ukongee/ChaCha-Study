@@ -17,7 +17,9 @@ export async function GET(req: Request, { params }: Params) {
     .eq("id", id)
     .single();
 
-  if (!doc?.file_path) return new Response("Not found", { status: 404 });
+  if (!doc) return new Response("Not found", { status: 404 });
+  // 보존 기간이 지나 원본이 지워진 문서 — 화면에서 "다시 올리기"를 띄우도록 구분한다
+  if (!doc.file_path) return new Response("원본 파일이 보존 기간이 지나 삭제되었습니다.", { status: 410 });
 
   const { data } = await supabase.storage
     .from("documents")
