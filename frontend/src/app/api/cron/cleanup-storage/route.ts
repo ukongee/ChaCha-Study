@@ -9,7 +9,7 @@
  */
 import { createServiceClient } from "@/lib/supabase/service";
 
-const DEFAULT_RETENTION_DAYS = 7;
+const DEFAULT_RETENTION_DAYS = 60; // 약 두 달 (한 학기 중간·기말 주기)
 const BATCH_SIZE = 200;
 
 export const maxDuration = 60;

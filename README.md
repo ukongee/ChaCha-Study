@@ -43,7 +43,7 @@
 2. 브라우저가 Supabase Storage에 **직접** 업로드 — Vercel 함수 요청 본문 한도(4.5MB)를 우회
 3. `POST /api/documents/process` — 서버가 파일을 내려받아 페이지별 텍스트 추출 → `documents`에 저장
 4. 요약·퀴즈 등은 사용자가 탭을 열 때 생성하고 `generated_contents`에 캐시
-5. 원본 파일은 Vercel Cron이 매일 정리 (기본 보존 7일, 추출 텍스트·학습 결과는 유지)
+5. 원본 파일은 Vercel Cron이 매일 정리 (기본 보존 60일, 추출 텍스트·학습 결과는 유지)
 
 ### AI 튜터 검색 구조 ([ADR-002](docs/adr-002-rag-pipeline.md))
 - **문서 ≤ 4만 자** — 원문 전체를 `[p.N]` 표시와 함께 컨텍스트로. 검색 단계가 없어 엉뚱한 페이지를 고를 일이 없다.
